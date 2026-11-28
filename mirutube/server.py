@@ -54,7 +54,7 @@ Routes:
                                       {device, action: subtitle, subtitle|null} or
                                       {device, action: load, video, position, audio|null,
                                        subtitle|null, volume?, speed?} -> {ok}
-  GET  /api/settings                  {local, library_folders: [{name, folder, free}...],
+  GET  /api/settings                  {local, library_folders: [{name, folder, free, size}...],
                                        excluded: [...], shared: {subtitle_size, seed_torrents, language}}
   POST /api/settings/shared           {<setting>: value, ...} -> shared settings; from any device
   POST /api/settings/library-folders  {action: add|remove, folder} -> settings;
@@ -71,9 +71,9 @@ Routes:
   PUT  /api/downloads/torrent?folder=<name>&device=<id>
                                       a .torrent file -> {job}
   POST /api/downloads/link            {folder?, link, device?} -> {job}: a site, a .torrent or a magnet
-  POST /api/downloads/cancel          {job}: an unfinished one, deleting what it wrote
-  POST /api/downloads/stop-seeding    {job}
-  POST /api/downloads/dismiss         {job}: a finished one leaves the list
+  POST /api/downloads/pause           {job}: a torrent or a link on its way
+  POST /api/downloads/resume          {job}: a paused one
+  POST /api/downloads/delete          {job}: any one, with everything it wrote
   GET  /api/address                   {address, secure, host, port}
   GET  /api/address.svg               its QR code as SVG
 """
@@ -914,8 +914,8 @@ class Handler(BaseHTTPRequestHandler):
         return is_local_request(self.client_address[0], self.connection.getsockname()[0])
 
     def settings(self):
-        """server#settings: the library folders with the free space on the
-        disk of each, what was removed from the library with what each is — a
+        """server#settings: the library folders with the size and the free
+        space of the disk of each, what was removed from the library with what each is — a
         video, a folder, or gone from the disk since — and the shared
         settings."""
         excluded = []
@@ -927,7 +927,7 @@ class Handler(BaseHTTPRequestHandler):
             excluded.append({"path": path, "kind": kind,
                              "title": normalise(name, is_file=kind != "folder") or name})
         return {"local": self.is_local(),
-                "library_folders": [{"name": n, "folder": f, "free": free_space(on_host(f))}
+                "library_folders": [dict(name=n, folder=f, **disk_space(on_host(f)))
                                     for n, f in self.library.folders.items()],
                 "excluded": excluded,
                 "shared": self.store.shared_settings()}
@@ -1078,8 +1078,8 @@ class Handler(BaseHTTPRequestHandler):
                       str(e))
 
     def download_action(self, action, data):
-        """server#uploads: start an upload or a link, cancel, stop seeding,
-        drop a finished one. Any device may upload: what is written stays
+        """server#uploads: start an upload or a link, pause and resume one,
+        delete one. Any device may upload: what is written stays
         inside the library folders (decisions#upload-anywhere)."""
         device = data.get("device")
         name = self.device_name(device)
@@ -1100,12 +1100,12 @@ class Handler(BaseHTTPRequestHandler):
             job_id = data.get("job")
             if not isinstance(job_id, str):
                 raise ValueError("expected {job}")
-            if action == "cancel":
-                self.downloads.cancel(job_id)
-            elif action == "stop-seeding":
-                self.downloads.stop_seeding(job_id)
-            elif action == "dismiss":
-                self.downloads.dismiss(job_id)
+            if action == "delete":
+                self.downloads.delete(job_id)
+            elif action == "pause":
+                self.downloads.pause(job_id)
+            elif action == "resume":
+                self.downloads.resume(job_id)
             else:
                 return self.fail(HTTPStatus.NOT_FOUND)
             return self.send_json({"ok": True})
@@ -1391,9 +1391,16 @@ def make_server(library_dir=None, port=DEFAULT_PORT, host="", cache_dir=DEFAULT_
         context = tls_context(*certificates.server_certificate(data_dir, names))
         authority_dir = data_dir
     devices = Devices()
+    wired = {}  # what is made after the library, for its scans to reach
+
+    def catalogue_changed():
+        devices.broadcast("catalogue")
+        if wired.get("downloads") is not None:  # a file a job placed may be gone (downloads#fields#jobs)
+            wired["downloads"].check_files()
+
     library = Library(store.library_folders(), excluded=store.excluded(),
                       saved=os.path.join(cache_dir, CATALOGUE_FILE),
-                      on_change=lambda: devices.broadcast("catalogue"))
+                      on_change=catalogue_changed)
     handler = type("MiruTubeHandler", (Handler,), {
         "library": library,
         "store": store,
@@ -1413,7 +1420,7 @@ def make_server(library_dir=None, port=DEFAULT_PORT, host="", cache_dir=DEFAULT_
     server.handler = handler
     handler.downloads = Downloads(data_dir, handler.library, store.shared_settings,
                                   lambda: devices.broadcast("jobs"))
-    server.downloads = handler.downloads
+    server.downloads = wired["downloads"] = handler.downloads
     return server
 
 
@@ -1474,13 +1481,14 @@ def _log_encoder():
     print("MiruTube: converting with %s" % media.describe_encoder(encoder), flush=True)
 
 
-def free_space(folder):
-    """The bytes free on the disk a folder is on, or None when it cannot be
-    read — a disk not mounted."""
+def disk_space(folder):
+    """{free, size}: the bytes free on the disk a folder is on and the bytes
+    it holds, each None when it cannot be read — a disk not mounted."""
     try:
-        return shutil.disk_usage(folder).free
+        usage = shutil.disk_usage(folder)
     except OSError:
-        return None
+        return {"free": None, "size": None}
+    return {"free": usage.free, "size": usage.total}
 
 
 def _loopback(host):

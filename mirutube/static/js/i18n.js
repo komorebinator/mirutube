@@ -103,8 +103,8 @@ const RU = {
   "A link to a video or a playlist": "Ссылка на видео или плейлист",
   "Add": "Добавить",
   "Save to": "Сохранить в",
-  "Coming in": "Загружается",
-  "Nothing is coming in.": "Ничего не загружается.",
+  "Nothing was downloaded yet.": "Пока ничего не загружено.",
+  "{} taken of {}": "занято {} из {}",
   "Drop to upload": "Отпустите, чтобы загрузить",
   "Waiting": "В очереди",
   "Downloading": "Загружается",
@@ -112,7 +112,7 @@ const RU = {
   "Seeding": "Раздаётся",
   "Done": "Готово",
   "Failed": "Ошибка",
-  "Cancelled": "Отменено",
+  "Paused": "На паузе",
   "less than a minute left": "осталось меньше минуты",
   "{} min left": "осталось {} мин",
   "{} h left": "осталось {} ч",
@@ -125,12 +125,21 @@ const RU = {
   "{} peers": { one: "{} пир", few: "{} пира", many: "{} пиров", other: "{} пира" },
   "{} seeded": "роздано {}",
   "from {}": "с устройства {}",
-  "Stop seeding": "Остановить раздачу",
-  "Remove from list": "Убрать из списка",
-  "Cancel this download?": "Отменить загрузку?",
-  "Everything “{}” brought is deleted, what is already in the library included. Files that were there before stay.":
-    "Всё, что принесла загрузка «{}», будет удалено, включая то, что уже в библиотеке. Файлы, которые были там раньше, останутся.",
-  "Cancel download": "Отменить загрузку",
+  "Resume": "Продолжить",
+  "Delete": "Удалить",
+  "Of its {} files, {} are no longer on the computer": {
+    one: "Из {} файла {} больше нет на компьютере", few: "Из {} файлов {} больше нет на компьютере",
+    many: "Из {} файлов {} больше нет на компьютере", other: "Из {} файла {} больше нет на компьютере" },
+  "Its files are no longer on the computer": "Её файлов больше нет на компьютере",
+  "Delete this download?": "Удалить загрузку?",
+  "Stop and delete this download?": "Остановить и удалить загрузку?",
+  "Stop and delete": "Остановить и удалить",
+  "Everything “{}” brought is deleted from the computer — {}. Files that were in the folder before it stay.":
+    "Всё, что принесла загрузка «{}», будет удалено с компьютера — {}. Файлы, которые были в папке до неё, останутся.",
+  "“{}” stops, and what has already arrived is deleted from the computer — {}. Files that were in the folder before it stay.":
+    "Загрузка «{}» остановится, а то, что уже пришло, будет удалено с компьютера — {}. Файлы, которые были в папке до неё, останутся.",
+  "“{}” leaves the list. Its files are no longer on the computer.":
+    "Загрузка «{}» исчезнет из списка. Её файлов уже нет на компьютере.",
   "It could not be done": "Не удалось",
   "There is no library folder yet: add one in Settings, on the computer MiruTube runs on.":
     "Папки библиотеки пока нет: добавьте её в настройках на компьютере, где работает MiruTube.",
@@ -200,8 +209,8 @@ const RU = {
   "In proportion to the picture, on every device.": "Относительно картинки, на всех устройствах.",
   "Downloads": "Загрузки",
   "Seed torrents after downloading": "Раздавать торренты после загрузки",
-  "Share what was downloaded with others, until Stop seeding. For every device.":
-    "Делиться загруженным с другими, пока раздачу не остановят. Для всех устройств.",
+  "Share what was downloaded with others while this is on. For every device.":
+    "Делиться загруженным с другими, пока это включено. Для всех устройств.",
   "Language": "Язык",
   "The language of MiruTube on every device.": "Язык MiruTube на всех устройствах.",
   "Browser's language": "Язык браузера",
@@ -299,9 +308,10 @@ const RU_SERVER = {
   "this link is not supported: {}": "эта ссылка не поддерживается: {}",
   "it could not be resumed: {}": "не удалось продолжить: {}",
   "a file could not be moved into the library: {}": "не удалось переместить файл в библиотеку: {}",
-  "it is not seeding": "раздача не идёт",
-  "a finished download is not cancelled: its files stay": "завершённую загрузку нельзя отменить: её файлы остаются",
-  "only a finished download leaves the list": "из списка убирается только завершённая загрузка",
+  "an upload is not paused: it goes on while the page that sends it is open":
+    "загрузку с устройства нельзя приостановить: она идёт, пока открыта отправляющая её страница",
+  "only a download on its way is paused": "приостановить можно только идущую загрузку",
+  "it is not paused": "загрузка не на паузе",
   "yt-dlp gave no reason": "yt-dlp не назвал причину",
   "image subtitles ({}) cannot be shown as text": "субтитры-картинки ({}) нельзя показать как текст",
   "ffprobe failed": "ffprobe не смог прочитать файл",

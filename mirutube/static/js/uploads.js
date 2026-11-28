@@ -1,7 +1,7 @@
 // upload_button, uploads_card and drop_zone: videos brought into the library
-// from this device, a torrent or a link (behaviour#uploads). What is coming
-// in on every device is downloads#fields#jobs, sent by the server over the
-// event stream (page#fields#jobs); files from this device are sent in pieces,
+// from this device, a torrent or a link (behaviour#uploads). Every download on
+// every device, the finished ones too, is downloads#fields#jobs, sent by the
+// server over the event stream (page#fields#jobs); files from this device are sent in pieces,
 // each with its offset, so a broken connection costs one piece
 // (decisions#upload-in-pieces).
 
@@ -17,7 +17,7 @@ const RETRY_AFTER = 3000;        // ms before a piece that did not get through i
 
 const card = $("uploads-card");
 const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
-let folders = [];                // the library folders, with the free space on each
+let folders = [];                // the library folders, with the size and free space of each one's disk
 
 // ------------------------------------------------------------------ the card
 
@@ -29,14 +29,30 @@ async function loadFolders() {
   }
   const select = $("upload-folder-select");
   const chosen = select.value;
-  select.replaceChildren(...folders.map((f) => el("option", {
-    value: f.name, text: f.name + (typeof f.free === "number" ? " — " + t("{} free", formatSize(f.free)) : ""),
-  })));
+  select.replaceChildren(...folders.map((f) => el("option", { value: f.name, text: f.name })));
   if (folders.some((f) => f.name === chosen)) select.value = chosen;
-  // nothing to choose with one folder; episodes of a series the library has
-  // go to its folder whatever is chosen (downloads#destination)
-  $("upload-target").hidden = folders.length < 2;
+  // shown with one folder too, for its disk; episodes of a series the library
+  // has go to its folder whatever is chosen (downloads#destination)
+  $("upload-target").hidden = !folders.length;
+  showDisk();
 }
+
+// The disk of the folder chosen: what is free, and how much is taken of the
+// whole, as a pill filled as far as it is taken — amber once less than a
+// tenth is free.
+function showDisk() {
+  const f = folders.find((x) => x.name === chosenFolder());
+  const known = f && typeof f.free === "number" && typeof f.size === "number" && f.size > 0;
+  $("upload-disk").hidden = !known;
+  if (!known) return;
+  const taken = Math.max(0, f.size - f.free);
+  $("upload-disk").style.setProperty("--taken", (100 * taken / f.size).toFixed(1) + "%");
+  $("upload-disk").classList.toggle("low", f.free < f.size / 10);
+  $("upload-disk-free").textContent = t("{} free", formatSize(f.free));
+  $("upload-disk-taken").textContent = t("{} taken of {}", formatSize(taken), formatSize(f.size));
+}
+
+$("upload-folder-select").addEventListener("change", showDisk);
 
 const chosenFolder = () => $("upload-folder-select").value || (folders[0] && folders[0].name) || null;
 
@@ -67,8 +83,19 @@ document.addEventListener("keydown", (e) => {
 // ------------------------------------------------------------------- the jobs
 
 const STATES = {
-  queued: "Waiting", downloading: "Downloading", interrupted: "Interrupted", seeding: "Seeding",
-  done: "Done", failed: "Failed", cancelled: "Cancelled",
+  queued: "Waiting", downloading: "Downloading", paused: "Paused", interrupted: "Interrupted", seeding: "Seeding",
+  done: "Done", failed: "Failed",
+};
+const UNFINISHED = ["queued", "downloading", "paused", "interrupted"];
+
+const ICONS = {
+  pause: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">'
+    + '<rect x="6.5" y="5" width="3.6" height="14" rx="1"/><rect x="13.9" y="5" width="3.6" height="14" rx="1"/></svg>',
+  resume: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">'
+    + '<path d="M8 5.2v13.6a1 1 0 0 0 1.5.86l10.8-6.8a1 1 0 0 0 0-1.72L9.5 4.34A1 1 0 0 0 8 5.2z"/></svg>',
+  delete: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor"'
+    + ' stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+    + '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
 };
 
 // How long everything coming in still needs, as upload_button says it.
@@ -88,37 +115,50 @@ function timeLeft(seconds) {
 }
 
 function jobItem(job) {
-  const unfinished = ["queued", "downloading", "interrupted", "failed"].includes(job.state);
+  const unfinished = UNFINISHED.includes(job.state);
   const fraction = job.size ? Math.min(1, job.done / job.size) : 0;
   const meta = [
     job.current,
-    job.kind === "link" ? (job.state === "done" ? "" : Math.round(fraction * 100) + "%")
-      : job.size ? t("{} of {}", formatSize(job.done), formatSize(job.size)) : "",
+    job.kind === "link" ? (unfinished ? Math.round(fraction * 100) + "%" : "")
+      : !job.size ? "" : unfinished ? t("{} of {}", formatSize(job.done), formatSize(job.size)) : formatSize(job.size),
     job.speed ? t("{}/s", formatSize(job.speed)) : "",
     job.state === "downloading" ? timeLeft(job.eta) : "",
-    job.kind === "torrent" && typeof job.peers === "number" && job.state !== "done" ? tn(job.peers, "{} peer", "{} peers") : "",
+    job.kind === "torrent" && typeof job.peers === "number" && ["downloading", "seeding"].includes(job.state)
+      ? tn(job.peers, "{} peer", "{} peers") : "",
     job.state === "seeding" && job.uploaded ? t("{} seeded", formatSize(job.uploaded)) : "",
     job.device ? t("from {}", job.device) : "",
   ].filter(Boolean).join(" · ");
-  const actions = [];
-  if (unfinished) actions.push(button(t("Cancel"), () => cancel(job)));
-  if (job.state === "seeding") actions.push(button(t("Stop seeding"), () => act("stop-seeding", job)));
-  if (["done", "failed", "cancelled"].includes(job.state)) actions.push(button(t("Remove from list"), () => act("dismiss", job)));
+  // pause and resume for a torrent or a link on its way (downloads#pause);
+  // the bin on every one (downloads#delete)
+  const buttons = [];
+  if (job.kind !== "upload" && ["queued", "downloading"].includes(job.state)) {
+    buttons.push(iconButton("pause", t("Pause"), () => act("pause", job)));
+  }
+  if (job.state === "paused") buttons.push(iconButton("resume", t("Resume"), () => act("resume", job)));
+  buttons.push(iconButton("delete", t("Delete"), () => remove(job)));
+  // files it placed that are no longer where it put them
+  const gone = job.placed > 0 && job.missing >= job.placed;
+  const missing = !job.missing ? null : gone ? t("Its files are no longer on the computer")
+    : tn(job.placed, "Of its {} files, {} are no longer on the computer",
+      "Of its {} files, {} are no longer on the computer", formatNumber(job.missing));
   const bar = el("div", { class: "job-bar" }, el("div"));
   bar.firstChild.style.width = (fraction * 100).toFixed(1) + "%";
-  return el("li", { class: "job", "data-id": job.id },
+  return el("li", { class: "job" + (gone ? " gone" : ""), "data-id": job.id },
     el("div", { class: "job-head" },
       el("span", { class: "job-title", text: job.title, title: job.title }),
-      el("span", { class: "job-state" + (job.state === "failed" ? " failed" : ""), text: STATES[job.state] ? t(STATES[job.state]) : job.state })),
+      el("span", { class: "job-state" + (job.state === "failed" ? " failed" : "") },
+        el("span", { text: STATES[job.state] ? t(STATES[job.state]) : job.state }), ...buttons)),
     job.into ? el("div", { class: "job-into", text: "→ " + job.into }) : null,
-    ["seeding", "done", "cancelled"].includes(job.state) ? null : bar,
+    unfinished ? bar : null,
     meta ? el("div", { class: "job-meta", text: meta }) : null,
     job.reason ? el("div", { class: "job-reason", text: fromServer(job.reason) }) : null,
-    actions.length ? el("div", { class: "job-actions" }, ...actions) : null);
+    missing ? el("div", { class: "job-missing", text: missing }) : null);
 }
 
-function button(text, onClick) {
-  const b = el("button", { type: "button", text });
+function iconButton(icon, label, onClick) {
+  const b = el("button", { type: "button", class: "icon-button" + (icon === "delete" ? " delete" : ""),
+    "aria-label": label, title: label });
+  b.innerHTML = ICONS[icon];
   b.addEventListener("click", onClick);
   return b;
 }
@@ -162,13 +202,21 @@ listen("jobs", async () => {
   }
 });
 
-async function cancel(job) {
+// The bin: confirm_dialog says what goes and how much space that frees, and
+// the job is deleted — stopped first while it is unfinished (downloads#delete).
+async function remove(job) {
+  const unfinished = UNFINISHED.includes(job.state);
+  const size = formatSize(unfinished ? (job.kind === "link" ? null : job.done) : job.on_disk);
+  const gone = job.placed > 0 && job.missing >= job.placed && !unfinished;
+  const text = gone ? t("“{}” leaves the list. Its files are no longer on the computer.", job.title)
+    : unfinished ? t("“{}” stops, and what has already arrived is deleted from the computer — {}. Files that were in the folder before it stay.", job.title, size)
+      : t("Everything “{}” brought is deleted from the computer — {}. Files that were in the folder before it stay.", job.title, size);
   const sure = await confirmAction({
-    title: t("Cancel this download?"),
-    text: t("Everything “{}” brought is deleted, what is already in the library included. Files that were there before stay.", job.title),
-    action: t("Cancel download"), danger: true,
+    title: unfinished ? t("Stop and delete this download?") : t("Delete this download?"),
+    text: text.replace(" — .", "."), // no size known: nothing to say about it
+    action: unfinished ? t("Stop and delete") : t("Delete"), danger: true,
   });
-  if (sure) await act("cancel", job);
+  if (sure) await act("delete", job);
 }
 
 async function act(action, job) {

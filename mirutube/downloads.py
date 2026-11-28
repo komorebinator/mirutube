@@ -8,7 +8,9 @@ as it skips every name starting with a dot — and each file moved to its place
 the moment it is complete, so the first episode is in the catalogue, and
 plays, while the others still come (decisions#incoming). Jobs are kept in the
 data folder, a torrent's with libtorrent's resume data, so a restart goes on
-where it stopped. Nothing is written outside a library folder: every name
+where it stopped. A job stays until it is deleted (delete), which takes
+back everything it brought, so the jobs are the history of what MiruTube
+brought in. Nothing is written outside a library folder: every name
 from a page, a torrent or a link is cleaned before it is used
 (behaviour#library-only).
 
@@ -43,7 +45,7 @@ INTERRUPTED_AFTER = 30.0           # seconds without a piece before an upload co
 ANNOUNCE_EVERY = 1.0               # seconds: jobs are sent to the pages at most this often
 SAVE_RESUME_EVERY = 60.0           # seconds between libtorrent's resume data being saved
 LISTEN = "0.0.0.0:6881,[::]:6881"  # where libtorrent takes connections from peers
-FINISHED = ("seeding", "done", "failed", "cancelled")
+FINISHED = ("seeding", "done", "failed")
 
 # the best a browser plays as it is (library#scan's `direct`): H.264, VP9 or
 # AV1 video with AAC or Opus sound, joined in MP4
@@ -115,6 +117,7 @@ class Downloads:
         self.session = None
         self._handles = {}   # info hash -> job id
         self._load()
+        self.check_files()
         threading.Thread(target=self._tick, daemon=True, name="downloads").start()
 
     # ---------------------------------------------------------- keeping
@@ -130,9 +133,11 @@ class Downloads:
             self.live[job["id"]] = {}
         # what was under way goes on (behaviour#uploads#scenarios#restart)
         for job in list(self.jobs.values()):
-            if job["kind"] == "torrent" and job["state"] in ("queued", "downloading", "seeding"):
+            if job["kind"] == "torrent" and job["state"] in ("queued", "downloading", "seeding", "paused"):
                 try:
                     self._resume_torrent(job)
+                    if job["state"] == "paused":  # a paused one stays paused (downloads#pause)
+                        _pause_handle(self.live[job["id"]]["handle"])
                 except Exception as e:  # noqa: BLE001 — whatever libtorrent raises, the job says it
                     self._fail(job, "it could not be resumed: %s" % e)
             elif job["kind"] == "link" and job["state"] in ("queued", "downloading"):
@@ -191,8 +196,10 @@ class Downloads:
             for job in sorted(self.jobs.values(), key=lambda j: j["created"], reverse=True):
                 live = self.live.get(job["id"], {})
                 files = job["files"]
-                size = live["size"] if "size" in live else sum(f["size"] for f in files if not f.get("skipped"))
-                done = live.get("done")
+                last = job.get("last")  # how far a paused one had got, kept across a restart
+                size = live["size"] if "size" in live else last[0] if last else \
+                    sum(f["size"] for f in files if not f.get("skipped"))
+                done = live.get("done", last[1] if last and "size" not in live else None)
                 if done is None:
                     done = sum(f["size"] if f.get("done") else f.get("received", 0)
                                for f in files if not f.get("skipped"))
@@ -209,7 +216,9 @@ class Downloads:
                     "speed": live.get("speed", 0) if state == "downloading" else 0,
                     "eta": live.get("eta"), "peers": live.get("peers"), "current": live.get("current"),
                     "uploaded": live.get("uploaded"), "placed": sum(1 for f in files if f.get("placed")),
-                    "files": len(files), "item": live.get("item"),
+                    "files": len(files), "item": live.get("item"), "missing": job.get("missing", 0),
+                    # what deleting it frees of what it placed (downloads#delete)
+                    "on_disk": sum(f["size"] for f in files if f.get("placed")) - job.get("missing_size", 0),
                 })
         return out
 
@@ -274,7 +283,7 @@ class Downloads:
 
     def _makedirs(self, job, folder):
         """Makes `folder` and the folders above it that are missing, noting
-        each made, so cancelling takes them away again."""
+        each made, so deleting the job takes them away again."""
         missing = []
         d = folder
         while not os.path.isdir(d):
@@ -626,7 +635,7 @@ class Downloads:
     def _torrent_status(self):
         with self._lock:
             torrents = [(j, self.live.get(j["id"], {}).get("handle")) for j in self.jobs.values()
-                        if j["kind"] == "torrent" and j["state"] in ("downloading", "seeding")]
+                        if j["kind"] == "torrent" and j["state"] in ("downloading", "seeding", "paused")]
         seed = bool(self.settings().get("seed_torrents", False))
         for job, handle in torrents:
             if handle is None or not handle.is_valid():
@@ -644,7 +653,9 @@ class Downloads:
                 complete = not pending
             else:
                 complete = False
-            if complete and job["state"] == "downloading":
+            if job["state"] == "paused":
+                self._changed()
+            elif complete and job["state"] == "downloading":
                 job["state"] = "seeding" if seed else "done"
                 _prune(self._incoming(job))  # the torrent's own folders, left empty by the moves
                 handle.save_resume_data(_resume_flags())
@@ -681,6 +692,8 @@ class Downloads:
                 self.session.remove_torrent(handle)
 
     def _stop_seeding(self, job):
+        """`seed_torrents` turned off: the torrent leaves the session, its
+        files stay (downloads#torrent)."""
         self._stop_torrent(job)
         job["state"] = "done"
         for name in (".resume", ".torrent"):
@@ -690,16 +703,6 @@ class Downloads:
                 pass
         shutil.rmtree(self._incoming(job), ignore_errors=True)
         self._changed(save=True)
-
-    def stop_seeding(self, job_id):
-        """`Stop seeding`: the torrent leaves the session, its files stay."""
-        with self._lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                raise KeyError(job_id)
-            if job["state"] != "seeding":
-                raise NotSupported("it is not seeding")
-            self._stop_seeding(job)
 
     # -------------------------------------------------------------- links
 
@@ -742,8 +745,6 @@ class Downloads:
                 job["playlist"] = clean_path(job["title"]) if playlist else None
                 job["count"] = len(info.get("entries") or []) if playlist else 1
                 job["into"] = job["folder"] + ("/" + job["playlist"] if job["playlist"] else "")
-            job["state"] = "downloading"
-            self._changed(save=True)
             cmd = ["yt-dlp", "--newline", "--no-colors", "--progress", "--ignore-errors",
                    "-P", incoming, "-o", "%(title).150B [%(id)s].%(ext)s",
                    "--download-archive", os.path.join(incoming, "archive.txt"),
@@ -755,18 +756,23 @@ class Downloads:
                    "--print", "before_dl:MIRU-ITEM %(playlist_index|1)s %(title)s",
                    "--print", "after_move:MIRU-FILE %(filepath)s",
                    job["link"]]
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                    errors="replace")
-            live["proc"] = proc
+            with self._lock:  # paused or deleted while the link was read: it does not start
+                if job["state"] in ("paused", "deleted"):
+                    return
+                job["state"] = "downloading"
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                        errors="replace")
+                live["proc"] = proc
+            self._changed(save=True)
             errors = []
             threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True).start()
             for line in proc.stdout:
-                if job["state"] == "cancelled":
+                if job["state"] in ("paused", "deleted"):
                     break
                 self._link_line(job, live, line.rstrip("\n"))
             proc.wait()
             live.pop("proc", None)
-            if job["state"] == "cancelled":
+            if job["state"] in ("paused", "deleted"):
                 return
             placed = [f for f in job["files"] if f.get("placed")]
             if proc.returncode != 0 and not placed:
@@ -834,40 +840,84 @@ class Downloads:
                 f["target"] = (series or job["folder"]) + "/" + path
                 job["into"] = series or job["folder"]
             with self._lock:
+                if job["state"] == "deleted":  # delete takes away what it finds; nothing more comes
+                    return
                 job["files"].append(f)
                 self._place(job, f, full)
         self._changed(save=True)
 
-    # ----------------------------------------------------------- cancelling
+    # ------------------------------------------------- pausing and deleting
 
-    def cancel(self, job_id):
-        """downloads#cancel: an unfinished job stops, and every file it wrote
-        is deleted — those still incoming and those already in the library —
-        and none that was there before it."""
+    def _get(self, job_id):
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        return job
+
+    def pause(self, job_id):
+        """downloads#pause: a torrent or a link on its way stops where it is,
+        and stays so across a restart. An upload has no pause: it goes on
+        while the page that sends it is open."""
         with self._lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                raise KeyError(job_id)
-            if job["state"] in ("seeding", "done", "cancelled"):
-                raise NotSupported("a finished download is not cancelled: its files stay")
-            job["state"] = "cancelled"
+            job = self._get(job_id)
+            if job["kind"] == "upload":
+                raise NotSupported("an upload is not paused: it goes on while the page that sends it is open")
+            if job["state"] not in ("queued", "downloading"):
+                raise NotSupported("only a download on its way is paused")
+            job["state"] = "paused"
+            live = self.live.setdefault(job_id, {})
+            if "size" in live:
+                job["last"] = [live["size"], live.get("done", 0)]
+            proc, handle = live.get("proc"), live.get("handle")
+        if handle is not None and handle.is_valid():
+            _pause_handle(handle)
+            handle.save_resume_data(_resume_flags())
+        _end(proc)
+        self._changed(save=True)
+
+    def resume(self, job_id):
+        """downloads#pause: a paused torrent or link goes on — yt-dlp run
+        again with the same link, going on from the parts of files it left."""
+        with self._lock:
+            job = self._get(job_id)
+            if job["state"] != "paused":
+                raise NotSupported("it is not paused")
+            job["state"] = "downloading" if job["kind"] == "torrent" else "queued"
+            job.pop("last", None)
+            handle = self.live.setdefault(job_id, {}).get("handle")
+        if job["kind"] == "torrent":
+            if handle is not None and handle.is_valid():
+                handle.resume()
+            else:
+                self._resume_torrent(job)
+        else:
+            self._run_link(job)
+        self._changed(save=True)
+
+    def delete(self, job_id):
+        """downloads#delete: a job, whatever it came by and however far it
+        got, goes with every file it wrote — those still incoming and those
+        already in the library, by the paths it recorded — the folders it made
+        once empty, and its torrent and resume data; none that was there
+        before it. An unfinished one is stopped first."""
+        with self._lock:
+            job = self._get(job_id)
+            unfinished = job["state"] not in ("seeding", "done")
+            job["state"] = "deleted"  # the workers stop at it, and place nothing more
             live = self.live.get(job_id, {})
             proc = live.get("proc")
-        if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        _end(proc)
         if job["kind"] == "torrent" and self.session is not None:
-            self._stop_torrent(job, delete=True)
+            self._stop_torrent(job, delete=unfinished)
+        placed = False
         for f in job["files"]:
             for path in (f.get("placed"), f.get("moving")):
                 if path:
                     try:
                         os.remove(path)
+                        placed = True
                     except OSError:
-                        pass
+                        pass  # gone already, by hand or by libtorrent
         try:
             shutil.rmtree(self._incoming(job), ignore_errors=True)
         except NotSupported:
@@ -882,19 +932,48 @@ class Downloads:
                 os.remove(os.path.join(self.resume_dir, job_id + name))
             except OSError:
                 pass
-        self._changed(save=True)
-
-    def dismiss(self, job_id):
-        """`Remove from list` on a finished job: it leaves the list, its files stay."""
         with self._lock:
-            job = self.jobs.get(job_id)
-            if job is None:
-                raise KeyError(job_id)
-            if job["state"] not in ("done", "failed", "cancelled"):
-                raise NotSupported("only a finished download leaves the list")
-            del self.jobs[job_id]
+            self.jobs.pop(job_id, None)
             self.live.pop(job_id, None)
         self._changed(save=True)
+        if placed:
+            self.library.refresh(changed=True)  # every page learns the library changed (library)
+
+    def check_files(self):
+        """downloads#fields#jobs: how many of the files each job placed are no
+        longer where it put them — counted as the server starts, and again
+        whenever a scan finds the library changed."""
+        changed = False
+        with self._lock:
+            for job in self.jobs.values():
+                gone = [f for f in job["files"] if f.get("placed") and not os.path.exists(f["placed"])]
+                size = sum(f["size"] for f in gone)
+                if (len(gone), size) != (job.get("missing", 0), job.get("missing_size", 0)):
+                    job["missing"], job["missing_size"] = len(gone), size
+                    changed = True
+        if changed:
+            self._changed(save=True)
+
+
+def _end(proc):
+    """Ends a yt-dlp that runs, if one does."""
+    if proc is None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def _pause_handle(handle):
+    """Pauses a torrent so libtorrent does not start it again by itself."""
+    flags = getattr(lt, "torrent_flags", None)
+    if flags is not None:
+        handle.unset_flags(flags.auto_managed)
+    else:
+        handle.auto_managed(False)
+    handle.pause()
 
 
 def _prune(folder):

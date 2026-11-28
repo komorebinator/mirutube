@@ -61,9 +61,9 @@ def I(path):
 
 
 def folders_of(settings):
-    """The library folders of a settings answer without the free space, which
-    changes as anything on the disk does."""
-    return [{k: v for k, v in f.items() if k != "free"} for f in settings["library_folders"]]
+    """The library folders of a settings answer without their disk's size and
+    free space, which change as anything on the disk does."""
+    return [{k: v for k, v in f.items() if k not in ("free", "size")} for f in settings["library_folders"]]
 
 
 def free_port():
@@ -196,7 +196,7 @@ class Server(unittest.TestCase):
         status, started = self.post("/api/downloads/upload", {"files": files})
         self.assertEqual(status, 200, started)
         job = started["job"]
-        self.addCleanup(self.post, "/api/downloads/dismiss", {"job": job})
+        self.addCleanup(self.post, "/api/downloads/delete", {"job": job})
         self.assertEqual(started["received"], [0, 0])
         half = len(video) // 2
         self.assertEqual(self.put("/api/downloads/%s/0?offset=0" % job, video[:half]), (200, {"received": half}))
@@ -228,7 +228,7 @@ class Server(unittest.TestCase):
         # behaviour#library-only#scenarios#upload-dot-dot
         status, started = self.post("/api/downloads/upload", {"files": [{"path": "../../evil.mp4", "size": 3}]})
         self.assertEqual(status, 200, started)
-        self.addCleanup(self.post, "/api/downloads/dismiss", {"job": started["job"]})
+        self.addCleanup(self.post, "/api/downloads/delete", {"job": started["job"]})
         self.addCleanup(lambda: os.path.exists(os.path.join(self.lib, "evil.mp4"))
                         and os.remove(os.path.join(self.lib, "evil.mp4")))
         self.assertEqual(self.put("/api/downloads/%s/0?offset=0" % started["job"], b"abc")[0], 200)
@@ -246,13 +246,13 @@ class Server(unittest.TestCase):
         self.addCleanup(lambda: os.path.exists(target) and os.remove(target))
         status, started = self.post("/api/downloads/upload", {"files": [{"path": "Series - 07.mp4", "size": 4}]})
         self.assertEqual(status, 200, started)
-        self.addCleanup(self.post, "/api/downloads/dismiss", {"job": started["job"]})
+        self.addCleanup(self.post, "/api/downloads/delete", {"job": started["job"]})
         self.assertEqual(self.job_state(started["job"])["into"], "library/Series")
         self.assertEqual(self.put("/api/downloads/%s/0?offset=0" % started["job"], b"abcd")[0], 200)
         self.assertTrue(os.path.isfile(target))
 
-    def test_cancel_takes_back_what_it_brought(self):
-        # behaviour#uploads#scenarios#cancel
+    def test_delete_takes_back_what_it_brought(self):
+        # behaviour#uploads#scenarios#delete-unfinished: an unfinished one stops
         before = os.path.join(self.lib, "Show", "Show - 01.mp4")
         files = [{"path": "Show/extra.mp4", "size": 3}, {"path": "Fresh/a.mp4", "size": 3},
                  {"path": "Fresh/b.mp4", "size": 6}]
@@ -263,16 +263,41 @@ class Server(unittest.TestCase):
             self.assertEqual(self.put("/api/downloads/%s/%d?offset=0" % (job, n), data)[0], 200)
         self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "extra.mp4")))
         self.assertTrue(os.path.isfile(os.path.join(self.lib, "Fresh", "a.mp4")))
-        self.assertEqual(self.post("/api/downloads/cancel", {"job": job})[0], 200)
+        # an upload has no pause: it goes on while its page is open (downloads#pause)
+        self.assertEqual(self.post("/api/downloads/pause", {"job": job})[0], 422)
+        self.assertEqual(self.post("/api/downloads/delete", {"job": job})[0], 200)
         self.assertFalse(os.path.exists(os.path.join(self.lib, "Show", "extra.mp4")))
         self.assertFalse(os.path.exists(os.path.join(self.lib, "Fresh")))
         self.assertTrue(os.path.isfile(before))  # what was there before stays
         self.assertFalse(os.path.exists(os.path.join(self.lib, ".mirutube-incoming", job)))
-        self.assertEqual(self.job_state(job)["state"], "cancelled")
-        # a finished one is not cancelled, and leaves the list by its ×
-        self.assertEqual(self.post("/api/downloads/cancel", {"job": job})[0], 422)
-        self.assertEqual(self.post("/api/downloads/dismiss", {"job": job})[0], 200)
         self.assertNotIn(job, [j["id"] for j in self.get_json("/api/downloads")["jobs"]])
+        # the page sending it is told it is gone
+        self.assertEqual(self.put("/api/downloads/%s/2?offset=3" % job, b"def")[0], 404)
+
+    def test_finished_download_stays_until_deleted(self):
+        # behaviour#uploads#scenarios#files-gone and #delete-done, for an upload
+        files = [{"path": "Kept/a.mp4", "size": 3}, {"path": "Kept/b.mp4", "size": 3},
+                 {"path": "Kept/c.mp4", "size": 3}]
+        status, started = self.post("/api/downloads/upload", {"files": files})
+        self.assertEqual(status, 200, started)
+        job = started["job"]
+        self.addCleanup(shutil.rmtree, os.path.join(self.lib, "Kept"), True)
+        for n in range(3):
+            self.assertEqual(self.put("/api/downloads/%s/%d?offset=0" % (job, n), b"abc")[0], 200)
+        self.post("/api/rescan", {})
+        state = self.job_state(job)
+        self.assertEqual((state["state"], state["placed"], state["missing"]), ("done", 3, 0))
+        # one deleted by hand: the job stays, saying so once a scan finds it gone
+        os.remove(os.path.join(self.lib, "Kept", "a.mp4"))
+        self.post("/api/rescan", {})
+        state = self.job_state(job)
+        self.assertEqual((state["state"], state["placed"], state["missing"], state["on_disk"]), ("done", 3, 1, 6))
+        # a finished one is not paused, and is deleted with the rest of what it brought
+        self.assertEqual(self.post("/api/downloads/pause", {"job": job})[0], 422)
+        self.assertEqual(self.post("/api/downloads/delete", {"job": job})[0], 200)
+        self.assertFalse(os.path.exists(os.path.join(self.lib, "Kept")))
+        self.assertNotIn(job, [j["id"] for j in self.get_json("/api/downloads")["jobs"]])
+        self.assertEqual(self.post("/api/downloads/delete", {"job": job})[0], 404)
 
     # ------------------------------------------------------------ Range
 
@@ -760,8 +785,9 @@ class Server(unittest.TestCase):
         self.addCleanup(self.request, "POST", "/api/settings/library-folders", {"action": "remove", "folder": more})
         self.assertEqual(folders_of(settings), [{"name": "library", "folder": self.lib},
                                                 {"name": "more", "folder": more}])
-        # each with the free space on its disk (behaviour#library-control)
-        self.assertTrue(all(isinstance(f["free"], int) and f["free"] > 0 for f in settings["library_folders"]))
+        # each with the size and free space of its disk (behaviour#library-control)
+        self.assertTrue(all(isinstance(f["free"], int) and f["free"] > 0 and f["size"] >= f["free"]
+                            for f in settings["library_folders"]))
         cat = self.get_json("/api/catalogue")
         self.assertIn(I("more/Extra clip.mp4"), cat["videos"])
         self.assertEqual(self.request("GET", "/video/" + I("more/Extra clip.mp4"))[0], 200)

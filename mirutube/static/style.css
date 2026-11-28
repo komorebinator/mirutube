@@ -378,8 +378,8 @@ label.setting-row { cursor: pointer; }
 }
 .install-card h4 { margin: 14px 0 6px; font-size: 14px; color: var(--accent-light); }
 
-/* uploads_card: the two ways in, where to, and everything coming in */
-.uploads-card { width: min(640px, 100%); }
+/* uploads_card: the two ways in, where to, and every download */
+.uploads-card { width: min(780px, 100%); }
 .uploads-card h3 { margin: 0 0 8px; font-size: 15px; }
 .upload-ways { display: grid; grid-template-columns: 1fr 1.3fr; gap: 14px; }
 .upload-way { padding: 14px; background: var(--surface); border-radius: 14px; }
@@ -391,23 +391,41 @@ label.setting-row { cursor: pointer; }
   border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--text); font-size: 14px;
 }
 .link-row input:focus { outline: none; border-color: var(--accent); }
-#upload-target { margin-top: 12px; }
+/* Save to: the folder, and its disk as a pill like upload_button's, filled
+   as far as the disk is taken — amber once less than a tenth is free */
+.save-to { margin-top: 14px; padding: 14px; background: var(--surface); border-radius: 14px; }
+.save-to-row { display: flex; align-items: center; gap: 12px; }
+.save-to-name { flex: 0 0 auto; font-size: 15px; font-weight: 700; }
 #upload-folder-select {
-  padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text);
+  flex: 1 1 auto; min-width: 0; padding: 7px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--text); font-size: 14px;
 }
-.jobs-heading { margin-top: 18px !important; }
+.disk {
+  --fill: linear-gradient(to right, rgba(139, 92, 246, 0.38) var(--taken, 0%), rgba(255, 255, 255, 0.07) var(--taken, 0%));
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  height: 34px; margin-top: 10px; padding: 0 14px; border-radius: 17px; background-image: var(--fill);
+  font-size: 13.5px; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.disk.low { --fill: linear-gradient(to right, rgba(255, 176, 32, 0.38) var(--taken, 0%), rgba(255, 255, 255, 0.07) var(--taken, 0%)); }
+.disk-free { font-weight: 600; }
+.disk-taken { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.jobs-heading { margin-top: 20px !important; }
 .jobs { list-style: none; margin: 0; padding: 0; }
 .job { padding: 12px 0; border-top: 1px solid rgba(255, 255, 255, 0.06); }
-.job-head { display: flex; align-items: baseline; gap: 10px; }
+.job-head { display: flex; align-items: center; gap: 10px; }
 .job-title { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job-state { flex: 0 0 auto; font-size: 12.5px; color: var(--muted); }
-.job-state.failed { color: #ff8a93; }
+.job-state { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; font-size: 12.5px; color: var(--muted); }
+.job-state > span { margin-right: 6px; }
+.job-state .icon-button { width: 30px; height: 30px; color: var(--muted); }
+.job-state .icon-button:hover:not(:disabled) { color: var(--text); }
+.job-state .icon-button.delete:hover:not(:disabled) { color: #ff8a93; }
+.job-state.failed > span { color: #ff8a93; }
+.job.gone .job-title { color: var(--muted); }
+.job-missing { font-size: 12.5px; color: var(--warn); margin-top: 3px; }
 .job-into, .job-meta, .job-reason { font-size: 12.5px; color: var(--muted); margin-top: 3px; overflow-wrap: anywhere; }
 .job-reason { color: #ff8a93; }
 .job-bar { height: 4px; margin-top: 8px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .job-bar > div { height: 100%; background: var(--accent); transition: width 0.6s ease-out; }
-.job-actions { display: flex; gap: 8px; margin-top: 8px; }
-.job-actions button { padding: 4px 12px; font-size: 12.5px; border-radius: 14px; }
 @media (max-width: 600px) {
   .upload-ways { grid-template-columns: 1fr; }
 }

@@ -1,8 +1,10 @@
 """downloads: a torrent of a series downloaded from a seeder on this computer
 comes in its order and each episode enters the library as it completes, goes
-on seeding from there, and stops seeding with its files kept; a torrent
-cancelled takes back what it brought; a plain link to a video is fetched by
-yt-dlp into the library (behaviour#uploads).
+on seeding from there, and stops seeding with its files kept when seeding is
+turned off; a torrent paused gets nothing more until resumed and stays paused
+across a restart, and so does a link; a torrent deleted, unfinished or seeding, takes back what it
+brought, its .torrent and resume data included; a plain link to a video is
+fetched by yt-dlp into the library (behaviour#uploads).
 
 Needs libtorrent and yt-dlp, which the image has; each part is skipped where
 its tool is missing — run them in the image (tests#container)."""
@@ -39,6 +41,13 @@ def make_videos(folder, names, seconds=2):
                "-preset", "ultrafast", "-pix_fmt", "yuv420p", os.path.join(folder, name))
 
 
+def paused(handle):
+    """Whether libtorrent holds a torrent paused, across its versions."""
+    flags = getattr(lt, "torrent_flags", None)
+    status = handle.status()
+    return bool(status.flags & flags.paused) if flags is not None else status.paused
+
+
 def wait(test, what, timeout=60):
     deadline = time.monotonic() + timeout
     while not what():
@@ -55,9 +64,19 @@ class Base(unittest.TestCase):
         os.makedirs(self.lib)
         self.library = Library([self.lib], probe=lambda path: {"duration": 2.0})
         self.seed = {"seed_torrents": True}
-        self.dl = Downloads(os.path.join(self.tmp, "data"), self.library, lambda: dict(self.seed), lambda: None,
-                            torrent_settings=dict(NO_NETWORK, listen_interfaces="127.0.0.1:%d" % free_port()))
-        self.addCleanup(self.dl.close)
+        self.dl = self.start()
+
+    def start(self):
+        """Downloads on the test's data folder — again, for a restart."""
+        dl = Downloads(os.path.join(self.tmp, "data"), self.library, lambda: dict(self.seed), lambda: None,
+                       torrent_settings=dict(NO_NETWORK, listen_interfaces="127.0.0.1:%d" % free_port()))
+        self.addCleanup(dl.close)
+        return dl
+
+    def kept(self, job_id):
+        """What the data folder keeps of a torrent: its .torrent and resume data."""
+        folder = os.path.join(self.tmp, "data", "torrents")
+        return sorted(n for n in os.listdir(folder) if n.startswith(job_id)) if os.path.isdir(folder) else []
 
 
 @unittest.skipIf(lt is None, "libtorrent is not installed")
@@ -100,18 +119,55 @@ class Torrents(Base):
         # seeding goes on from the files in the library
         handle = self.dl.live[job["id"]]["handle"]
         self.assertTrue(handle.status().is_seeding)
-        self.dl.stop_seeding(job["id"])
-        self.assertEqual(self.dl.job(job["id"])["state"], "done")
+        # until seeding is turned off: the files stay, and the job is done (downloads#torrent)
+        self.seed["seed_torrents"] = False
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "done", 10)
         self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 03.mp4")))
 
-    def test_cancel_takes_back_everything(self):
-        # behaviour#uploads#scenarios#cancel: no peer, so nothing finishes
+    def test_delete_seeding_takes_back_everything(self):
+        # behaviour#uploads#scenarios#delete-done
+        data, port = self.make_torrent()
+        job = self.dl.start_torrent("library", data=data)
+        self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
+        self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 01.mp4")))
+        self.dl.delete(job["id"])
+        self.assertIsNone(self.dl.job(job["id"]))
+        self.assertFalse(os.path.exists(os.path.join(self.lib, "Show")))
+        self.assertEqual(self.kept(job["id"]), [])
+        self.assertEqual(len(self.dl.session.get_torrents()), 0)
+
+    def test_delete_unfinished_takes_back_everything(self):
+        # behaviour#uploads#scenarios#delete-unfinished: no peer, so nothing finishes
         data, _ = self.make_torrent()
         job = self.dl.start_torrent("library", data=data)
-        self.dl.cancel(job["id"])
-        self.assertEqual(self.dl.job(job["id"])["state"], "cancelled")
+        self.assertEqual(self.kept(job["id"]), [job["id"] + ".torrent"])
+        self.dl.delete(job["id"])
+        self.assertIsNone(self.dl.job(job["id"]))
         self.assertFalse(os.path.exists(os.path.join(self.lib, "Show")))
         self.assertFalse(os.path.exists(os.path.join(self.lib, ".mirutube-incoming", job["id"])))
+        self.assertEqual(self.kept(job["id"]), [])
+
+    def test_pause_holds_across_a_restart(self):
+        # behaviour#uploads#scenarios#pause, for a torrent
+        data, port = self.make_torrent()
+        job = self.dl.start_torrent("library", data=data)
+        self.dl.pause(job["id"])
+        self.assertEqual(self.dl.job(job["id"])["state"], "paused")
+        self.assertTrue(paused(self.dl.live[job["id"]]["handle"]))
+        self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
+        time.sleep(2)
+        self.assertFalse(os.path.exists(os.path.join(self.lib, "Show")))  # nothing more comes
+        self.dl.close()
+        self.dl = self.start()
+        self.assertEqual(self.dl.job(job["id"])["state"], "paused")
+        handle = self.dl.live[job["id"]]["handle"]
+        self.assertTrue(paused(handle))
+        self.dl.resume(job["id"])
+        self.assertEqual(self.dl.job(job["id"])["state"], "downloading")
+        handle.connect_peer(("127.0.0.1", port))
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
+        self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 03.mp4")))
 
     def test_not_a_torrent(self):
         with self.assertRaises(downloads.NotSupported):
@@ -133,6 +189,44 @@ class Links(Base):
         self.assertEqual(self.dl.job(job["id"])["state"], "done", self.dl.job(job["id"]).get("reason"))
         placed = [f for f in os.listdir(self.lib) if f.endswith(".mp4")]
         self.assertEqual(len(placed), 1, os.listdir(self.lib))
+
+    def test_a_link_paused_holds_across_a_restart(self):
+        # behaviour#uploads#scenarios#pause: a server that sends slowly, so
+        # the link is still coming when pause is pressed
+        served = os.path.join(self.tmp, "served")
+        make_videos(served, ["slow.mp4"], seconds=20)
+
+        class Slow(http.server.SimpleHTTPRequestHandler):
+            def copyfile(self, source, outputfile):
+                while chunk := source.read(512):
+                    outputfile.write(chunk)
+                    outputfile.flush()
+                    time.sleep(0.05)
+
+            def log_message(self, *args):
+                pass
+        class Quiet(http.server.ThreadingHTTPServer):
+            def handle_error(self, request, client_address):
+                pass  # yt-dlp ended on pause breaks the connection, as it should
+        httpd = Quiet(("127.0.0.1", 0), functools.partial(Slow, directory=served))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown)
+        job = self.dl.start_link("library", "http://127.0.0.1:%d/slow.mp4" % httpd.server_address[1])
+        wait(self, lambda: self.dl.live.get(job["id"], {}).get("proc") is not None, 60)
+        self.dl.pause(job["id"])
+        self.assertEqual(self.dl.job(job["id"])["state"], "paused")
+        wait(self, lambda: self.dl.live[job["id"]].get("proc") is None, 10)  # yt-dlp has ended
+        time.sleep(1)
+        self.assertEqual([f for f in os.listdir(self.lib) if f.endswith(".mp4")], [])
+        self.dl.close()
+        self.dl = self.start()
+        time.sleep(1)  # a paused link is not started again with the server
+        self.assertEqual(self.dl.job(job["id"])["state"], "paused")
+        self.assertNotIn("proc", self.dl.live.get(job["id"], {}))
+        self.dl.resume(job["id"])
+        wait(self, lambda: self.dl.job(job["id"])["state"] in ("done", "failed"), 120)
+        self.assertEqual(self.dl.job(job["id"])["state"], "done", self.dl.job(job["id"]).get("reason"))
+        self.assertEqual(len([f for f in os.listdir(self.lib) if f.endswith(".mp4")]), 1, os.listdir(self.lib))
 
     def test_a_link_nothing_reads(self):
         # behaviour#uploads#scenarios#not-supported
