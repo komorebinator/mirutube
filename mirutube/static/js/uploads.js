@@ -18,6 +18,7 @@ const RETRY_AFTER = 3000;        // ms before a piece that did not get through i
 const card = $("uploads-card");
 const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 let folders = [];                // the library folders, with the size and free space of each one's disk
+let chosen = null;               // the name of the folder chosen to save to
 
 // ------------------------------------------------------------------ the card
 
@@ -27,15 +28,50 @@ async function loadFolders() {
   } catch (e) {
     folders = [];
   }
-  const select = $("upload-folder-select");
-  const chosen = select.value;
-  select.replaceChildren(...folders.map((f) => el("option", { value: f.name, text: f.name })));
-  if (folders.some((f) => f.name === chosen)) select.value = chosen;
+  if (!folders.some((f) => f.name === chosen)) chosen = folders.length ? folders[0].name : null;
   // shown with one folder too, for its disk; episodes of a series the library
   // has go to its folder whatever is chosen (downloads#destination)
   $("upload-target").hidden = !folders.length;
+  showChosen();
+}
+
+// The folder chosen, on the field and checked in its list, and its disk.
+function showChosen() {
+  const f = folders.find((x) => x.name === chosen);
+  $("upload-folder-name").textContent = f ? f.name : "";
+  $("upload-folder-button").title = f ? f.folder : "";
+  $("upload-folder-list").replaceChildren(...folders.map((x) => {
+    const b = el("button", { type: "button", role: "option", "aria-selected": String(x.name === chosen), title: x.folder },
+      el("span", { class: "check", text: x.name === chosen ? "✓" : "" }),
+      el("span", { class: "label", text: x.name }),
+      typeof x.free === "number" ? el("span", { class: "free", text: t("{} free", formatSize(x.free)) }) : null);
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      chosen = x.name;
+      closeFolders();
+      showChosen();
+    });
+    return el("li", {}, b);
+  }));
   showDisk();
 }
+
+const foldersOpen = () => !$("upload-folder-list").hidden;
+
+function closeFolders() {
+  $("upload-folder-list").hidden = true;
+  $("upload-folder-button").setAttribute("aria-expanded", "false");
+}
+
+$("upload-folder-button").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const open = !foldersOpen();
+  $("upload-folder-list").hidden = !open;
+  $("upload-folder-button").setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", (e) => {
+  if (foldersOpen() && !$("folder-menu").contains(e.target)) closeFolders();
+});
 
 // The disk of the folder chosen: what is free, and how much is taken of the
 // whole, as a pill filled as far as it is taken — amber once less than a
@@ -52,9 +88,8 @@ function showDisk() {
   $("upload-disk-taken").textContent = t("{} taken of {}", formatSize(taken), formatSize(f.size));
 }
 
-$("upload-folder-select").addEventListener("change", showDisk);
 
-const chosenFolder = () => $("upload-folder-select").value || (folders[0] && folders[0].name) || null;
+const chosenFolder = () => chosen || (folders[0] && folders[0].name) || null;
 
 export function openUploads() {
   card.hidden = false;
@@ -65,6 +100,7 @@ export function openUploads() {
 }
 
 function closeUploads() {
+  closeFolders();
   card.hidden = true;
 }
 
@@ -77,7 +113,9 @@ $("upload-button").addEventListener("click", openUploads);
 $("uploads-close").addEventListener("click", closeUploads);
 card.addEventListener("click", (e) => { if (e.target === card) closeUploads(); });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !card.hidden && $("dialog").hidden) closeUploads();
+  if (e.key !== "Escape" || card.hidden || !$("dialog").hidden) return;
+  if (foldersOpen()) closeFolders(); // Escape closes the list first, then the card
+  else closeUploads();
 });
 
 // ------------------------------------------------------------------- the jobs

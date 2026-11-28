@@ -47,6 +47,7 @@ button:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.3); }
 button:disabled { cursor: default; opacity: 0.4; }
 :focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 
+
 .icon-button {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
   width: 40px; height: 40px; padding: 0; border-radius: 50%;
@@ -396,10 +397,23 @@ label.setting-row { cursor: pointer; }
 .save-to { margin-top: 14px; padding: 14px; background: var(--surface); border-radius: 14px; }
 .save-to-row { display: flex; align-items: center; gap: 12px; }
 .save-to-name { flex: 0 0 auto; font-size: 15px; font-weight: 700; }
-#upload-folder-select {
-  flex: 1 1 auto; min-width: 0; padding: 7px 10px; border-radius: 10px;
-  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--text); font-size: 14px;
+/* the folder chosen, as a field opening a list in the style of the bar's menus */
+.folder-menu { position: relative; flex: 1 1 auto; min-width: 0; }
+.folder-button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px 7px 12px; text-align: left;
+  border-radius: 10px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); font-size: 14px;
 }
+.folder-button[aria-expanded="true"] { border-color: var(--accent); }
+.folder-chosen { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-button svg { flex: 0 0 auto; color: var(--muted); transition: transform 0.15s; }
+.folder-button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.menu-list.folder-list {
+  top: calc(100% + 6px); bottom: auto; left: 0; right: 0; min-width: 0; max-width: none;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.6);
+}
+.menu-list.folder-list button { align-items: center; }
+.menu-list.folder-list .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-list.folder-list .free { flex: 0 0 auto; color: var(--muted); font-size: 12.5px; }
 .disk {
   --fill: linear-gradient(to right, rgba(139, 92, 246, 0.38) var(--taken, 0%), rgba(255, 255, 255, 0.07) var(--taken, 0%));
   display: flex; align-items: center; justify-content: space-between; gap: 12px;

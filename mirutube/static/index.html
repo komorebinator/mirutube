@@ -133,8 +133,17 @@
     </div>
     <div id="upload-target" class="save-to" hidden>
       <div class="save-to-row">
-        <label class="save-to-name" for="upload-folder-select">Save to</label>
-        <select id="upload-folder-select"></select>
+        <span id="upload-folder-label" class="save-to-name">Save to</span>
+        <div id="folder-menu" class="folder-menu">
+          <button id="upload-folder-button" class="folder-button" type="button" aria-haspopup="listbox"
+                  aria-expanded="false" aria-labelledby="upload-folder-label upload-folder-name">
+            <span id="upload-folder-name" class="folder-chosen"></span>
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <ul id="upload-folder-list" class="menu-list folder-list" role="listbox" aria-labelledby="upload-folder-label"
+              hidden></ul>
+        </div>
       </div>
       <div id="upload-disk" class="disk" hidden>
         <span id="upload-disk-free" class="disk-free"></span><span id="upload-disk-taken" class="disk-taken"></span>
