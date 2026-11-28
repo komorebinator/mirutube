@@ -3,7 +3,8 @@ it, and its page used in headless Chromium — from tests/browser, a container
 of its own — as devices, each a browser context of its own: moving playback
 and what comes with it, a device never touched, full screen and its clock,
 subtitles above the bar and their size, Continue watching following another
-device, an upload from the page, and the household's language.
+device, the playlist growing while a video plays, an upload from the page,
+and the household's language.
 
 Needs Podman; skipped where there is none."""
 
@@ -250,6 +251,21 @@ class Page(unittest.TestCase):
         self.post("/api/position", {"video": EP[1], "position": EPISODE_SECONDS})
         laptop.wait("%s === %s" % (first_card, json.dumps(EP[2])),
                     message="the card did not go on to the next episode without a reload")
+
+    def test_playlist_grows_while_watching(self):
+        # behaviour#uploads#scenarios#watching-while-coming
+        fourth = os.path.join(self.show, "Show - 04.mp4")
+        self.addCleanup(lambda: self.post("/api/rescan", {}))
+        self.addCleanup(lambda: os.path.exists(fourth) and os.remove(fourth))
+        tv = self.device("TV playlist")
+        self.play_here(tv, EP[0])
+        items = "document.querySelectorAll('#playlist-items li').length"
+        tv.wait("%s === 3" % items, message="the playlist does not show the three episodes")
+        shutil.copyfile(os.path.join(self.show, "Show - 03.mp4"), fourth)
+        self.post("/api/rescan", {})
+        tv.wait("%s === 4" % items, message="the new episode did not appear in the playlist while watching")
+        self.assertEqual(tv.eval("document.querySelector('#playlist-items li.current').dataset.id"), EP[0])
+        self.assertFalse(self.player(tv, "paused"), "the video stopped when the playlist grew")
 
     def test_files_chosen_on_the_page_upload(self):
         # behaviour#uploads, from a page

@@ -123,6 +123,17 @@ function renderPlaylist(video) {
   if (li) list.scrollTop = Math.max(0, li.offsetTop - (list.clientHeight - li.offsetHeight) / 2);
 }
 
+// A scan changed the catalogue — an episode arrived, or went: the list is
+// drawn again from it where it was scrolled, and the video playing goes on
+// untouched (behaviour#uploads#scenarios#watching-while-coming).
+listen("rescanned", () => {
+  if (!onWatch() || !state.current) return;
+  const list = $("playlist-items");
+  const scrolled = list.scrollTop;
+  renderPlaylist(videoOf(state.current.id) || state.current);
+  list.scrollTop = scrolled;
+});
+
 // ------------------------------------------------------------------ details
 
 // The title, for a series `S1 · E2` before it, the playlist as a link to home
@@ -180,8 +191,11 @@ listen("tracks", () => {
 // the language changed: what the view wrote is written again, the video
 // playing on
 listen("language", () => {
-  if (!onWatch() || !state.current || videoOf(state.current.id) !== state.current) return;
-  renderPlaylist(state.current);
+  // the catalogue may have been read again since the video opened: the video
+  // is looked up by its id, not by the object it was opened with
+  const video = state.current && videoOf(state.current.id);
+  if (!onWatch() || !video) return;
+  renderPlaylist(video);
   renderElsewhere();
   if (detailsShown) renderMediaDetails(detailsShown);
 });

@@ -352,7 +352,7 @@ components:
             description: "Under player — the title in large type, for a series `S1 · E2` before it, and the playlist's name as a link that opens home with grid narrowed to that playlist; under them, where a video site puts the description, what the file is and how it reaches this browser — resolution and frame rate, video codec with profile and bit depth, sound codec and channels, container and size, and the delivery: played as it is, sent in pieces with the video copied and the sound converted, or converted as it plays with the encoder that does it (`h264_vaapi on /dev/dri/renderD128`)."
           - id: playlist_panel
             type: "@UserInterfaceElement"
-            description: "The playlist's name at the top, then its videos in order, each a small thumbnail with its title and duration beside it — the current one highlighted, the watched ones with a check mark — scrolled so the current one is in view."
+            description: "The playlist's name at the top, then its videos in order, each a small thumbnail with its title and duration beside it — the current one highlighted, the watched ones with a check mark — scrolled so the current one is in view. It follows the catalogue while it is open: a video that arrives in the playlist, or leaves it, does so in the list at once, where the user has scrolled it, and the video playing goes on untouched (behaviour#uploads#scenarios#watching-while-coming)."
             states:
               - id: no-playlist
                 when: the video is outside any playlist
@@ -507,6 +507,10 @@ behaviour:
         given: a torrent of a 12-episode series with a subtitles folder is sent from a phone
         when: episode 1 has downloaded
         then: the series is in the library with episode 1 and its subtitles, episode 1 plays, and episode 2 is the one downloading
+      - id: watching-while-coming
+        given: episode 1 of a series plays on a TV while the torrent that brought it still downloads the rest
+        when: episode 2 has downloaded
+        then: episode 2 appears in the playlist on the TV under episode 1, without the video stopping or the page being opened again, and follows episode 1 when it ends
       - id: next-episode
         given: "`Show` in the library has episodes 1 to 12"
         when: a torrent holding `Show - 13.mkv` alone is sent with another library folder chosen
@@ -878,7 +882,7 @@ tests:
       - behaviour#uploads
       - behaviour#library-only
   - id: browser
-    description: "runs image as tests#container does and opens its page in headless Chromium, from a container of its own, as two devices: playback moved from one to the other goes on from the same moment as loud and as fast, and the first goes back to home; a device that sent its video away keeps acting on it and can bring it back; a device never touched leaves a video sent to it paused, and plays it with sound once touched; full screen pressed on home stays as videos come, with the full screen button on every device, and shows the clock on home and not over the video; subtitles are drawn above the bar while it shows over a full-screen video and grow with Subtitle size set on the other device; Continue watching on one device follows an episode finished on the other; files chosen on the page upload into the library; a browser preferring Russian shows the page in Russian until a language is chosen, and Russian chosen in settings on one device turns the other's page Russian, a refusal from the server included"
+    description: "runs image as tests#container does and opens its page in headless Chromium, from a container of its own, as two devices: playback moved from one to the other goes on from the same moment as loud and as fast, and the first goes back to home; a device that sent its video away keeps acting on it and can bring it back; a device never touched leaves a video sent to it paused, and plays it with sound once touched; full screen pressed on home stays as videos come, with the full screen button on every device, and shows the clock on home and not over the video; subtitles are drawn above the bar while it shows over a full-screen video and grow with Subtitle size set on the other device; Continue watching on one device follows an episode finished on the other; an episode copied into the series while its first plays appears in the playlist, the video playing on; files chosen on the page upload into the library; a browser preferring Russian shows the page in Russian until a language is chosen, and Russian chosen in settings on one device turns the other's page Russian, a refusal from the server included"
     command: python -m unittest tests.test_browser
     verifies:
       - behaviour#devices
