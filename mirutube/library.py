@@ -787,11 +787,19 @@ def _scan_folder(root, name, probe, is_excluded, catalogue):
             info = probes[path] = probe(path)
             how, reason = delivery(info, path)
             vid = _rel(root, path)
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = None
+            duration = info.get("duration")
             catalogue["videos"][vid] = {
                 "id": vid, "title": file_title(info.get("title"), i["name"]) or i["title"],
                 "playlist": None,
                 "season": i["season"], "episode": i["episode"],
-                "duration": info.get("duration"), "delivery": how,
+                "duration": duration, "delivery": how,
+                # bits a second on average, which behaviour#speed-test
+                # compares to a measured speed
+                "bitrate": round(size * 8 / duration) if size and duration else None,
                 "playable": how != "unplayable", "reason": reason,
                 "subtitles": [], "audio": [],
             }

@@ -14,7 +14,7 @@ no request can name a file outside the library folders
 any device there can send it anything.
 
 Routes:
-  GET  /, /playlist/<id>, /watch/<id>, /settings
+  GET  /, /playlist/<id>, /watch/<id>
                                       the page, at the address of each view
   GET  /mirutube.crt                  the certificate of MiruTube's authority, to install
   GET  /api/ping                      {ok}: how a page over plain HTTP finds out
@@ -134,6 +134,15 @@ CHUNK = 256 * 1024
 
 # ffmpeg processes making pieces for one viewer at once (server#serve_stream)
 PIECES_PER_VIEWER = 2
+
+# server#speed_test: random bytes made once and sent over and over, so a
+# measurement costs nothing but sending them, and random rather than zeros so
+# nothing on the way can make them smaller; a download is sent for as long as
+# the page reads it, up to SPEED_SECONDS, and an upload is read in parts of
+# at most SPEED_UPLOAD_LIMIT
+SPEED_BYTES = os.urandom(1 << 20)
+SPEED_SECONDS = 15.0
+SPEED_UPLOAD_LIMIT = 64 << 20
 
 VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
                ".mkv": "video/x-matroska", ".mov": "video/quicktime", ".ogv": "video/ogg",
@@ -549,13 +558,15 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         path, query = url.path, parse_qs(url.query)
         try:
-            if path in ("/", "/index.html", "/settings") or \
+            if path in ("/", "/index.html") or \
                     re.fullmatch(r"/(watch|playlist)/[a-z2-7]+", path):
                 return self.send_static("index.html", head)
             if path == "/mirutube.crt":
                 return self.serve_certificate(head)
             if path == "/api/ping":
                 return self.send_json({"ok": True})
+            if path == "/api/speed/down" and not head:
+                return self.speed_down()
             if path == "/sw.js":
                 # served from the root: a service worker acts only under the
                 # path it is served from, and it must cover the whole site
@@ -607,6 +618,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlsplit(self.path).path
+        if path == "/api/speed/up":
+            return self.speed_up()
         data = self.read_json()
         if data is None and path == "/api/rescan":
             data = {}  # nothing to say: a body is not needed
@@ -1144,6 +1157,42 @@ class Handler(BaseHTTPRequestHandler):
             taken, received = self.downloads.receive(m.group(1), int(m.group(2)), offset, body)
             self.send_json({"received": received}, HTTPStatus.OK if taken else HTTPStatus.CONFLICT)
         self.downloading(piece)
+
+    # ---------------------------------------------------------- speed test
+
+    def speed_down(self):
+        """server#speed_test, download: random bytes for as long as the page
+        reads them, up to SPEED_SECONDS, the end of the body marked by the
+        connection closing, since its length is not known before."""
+        self.close_connection = True
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        until = time.monotonic() + SPEED_SECONDS
+        while time.monotonic() < until:
+            self.wfile.write(SPEED_BYTES)
+
+    def speed_up(self):
+        """server#speed_test, upload: reads what the page sends and throws it
+        away, writing nothing anywhere."""
+        try:
+            length = int(self.headers.get("Content-Length") or -1)
+        except ValueError:
+            length = -1
+        if length < 0 or length > SPEED_UPLOAD_LIMIT:
+            self.close_connection = True
+            return self.fail(HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > SPEED_UPLOAD_LIMIT
+                             else HTTPStatus.LENGTH_REQUIRED)
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(CHUNK, remaining))
+            if not chunk:
+                self.close_connection = True
+                return
+            remaining -= len(chunk)
+        self.send_json({"received": length})
 
     # ------------------------------------------------------------- address
 

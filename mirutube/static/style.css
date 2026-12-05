@@ -309,14 +309,23 @@ h2 { font-size: 19px; margin: 16px 0 12px; }
   .playlist ol { flex: 1 1 0; min-height: 0; max-height: none; }
 }
 
-/* settings */
-.settings { max-width: 860px; margin: 0 auto; }
-.settings h1 { font-size: 26px; margin: 18px 0 8px; }
+/* settings_card: as wide as uploads_card, its sections scrolling within it */
+.overlay-card.settings-card { width: min(780px, 100%); }
+.settings-card .panel h2 { margin: 14px 0 8px; font-size: 16px; }
+.settings-card .panel:first-of-type { margin-top: 12px; }
+@media (max-width: 600px) {
+  .settings-card { padding-left: 16px; padding-right: 16px; }
+  .settings-card .panel { padding-left: 14px; padding-right: 14px; }
+  .settings-card .segmented { display: flex; width: 100%; }
+  .settings-card .segmented button { flex: 1 1 0; min-width: 0; padding: 7px 4px; }
+}
 .panel { margin: 16px 0; padding: 4px 20px 18px; background: var(--panel); border: 1px solid rgba(255, 255, 255, 0.05); border-radius: 16px; }
 .item-list { list-style: none; margin: 0; padding: 0; }
-.item-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.item-list li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 .item-list li:last-child { border-bottom: 0; }
-.folder-text { flex: 1 1 auto; min-width: 0; }
+/* the path takes the row; where it is too narrow for what follows it, that
+   goes under it rather than squeezing it to a letter a line */
+.folder-text { flex: 1 1 260px; min-width: 0; }
 .folder-free { color: var(--muted); font-size: 13px; white-space: nowrap; }
 /* a setting: its name and what it does on the left, its choice on the right */
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 6px 0; }
@@ -393,6 +402,109 @@ label.setting-row { cursor: pointer; }
   background: var(--accent-soft); color: var(--accent-light); font-size: 13px; font-weight: 800;
 }
 .install-card h4 { margin: 14px 0 6px; font-size: 14px; color: var(--accent-light); }
+
+/* network_card: both speeds, and what the download speed means for the library */
+.speed-card { width: min(600px, 100%); }
+.speed-meters { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.speed-meter {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 16px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+}
+.speed-name { color: var(--muted); font-size: 13px; }
+.speed-value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.speed-meter { transition: border-color 0.3s; }
+.speed-meter.active { border-color: var(--accent); }
+/* a measured speed's number, coloured by how fast it is: decisions#speed-colours */
+.speed-unit { font-size: 0.62em; font-weight: 600; }
+.speed-number[data-level=slow] { color: #ec9a9f; }   /* soft rose */
+.speed-number[data-level=fair] { color: #e6c27e; }   /* soft amber */
+.speed-number[data-level=fast] { color: #8fd3ab; }   /* soft mint */
+
+/* the round Start, and the speedometer that takes its place */
+/* both in one cell, so the stage is as tall as the speedometer whichever
+   shows, and the card keeps its height as they fade one into the other */
+.speed-stage { display: grid; place-items: center; margin: 4px 0 16px; }
+.speed-stage > .speed-go, .speed-stage > .gauge {
+  grid-area: 1 / 1;
+  transition: opacity 0.35s ease 0.12s, transform 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s, visibility 0s 0s,
+    scale 0.15s, box-shadow 0.2s;
+}
+.speed-stage[data-state=measuring] > .speed-go,
+.speed-stage:not([data-state=measuring]) > .gauge {
+  opacity: 0; transform: scale(0.88); visibility: hidden; pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.3s ease, visibility 0s 0.3s, scale 0.15s, box-shadow 0.2s;
+}
+/* when the speedometer comes in: the arc draws itself, the marks follow it */
+.speed-stage[data-state=measuring] .gauge-track { animation: gauge-draw 0.7s cubic-bezier(0.3, 0.7, 0.2, 1) 0.15s backwards; }
+.speed-stage[data-state=measuring] .gauge-ticks text { animation: rise 0.35s ease-out backwards; animation-delay: calc(0.25s + var(--i) * 0.05s); }
+.speed-stage[data-state=measuring] .gauge-readout { animation: rise 0.4s ease-out 0.35s backwards; }
+@keyframes gauge-draw { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* what the result says rises into place, one part after another */
+#network-verdict:not([hidden]) { animation: rise 0.45s ease-out 0.2s backwards; }
+#network-verdict .speed-cards .card { animation: rise 0.4s ease-out backwards; }
+#network-verdict .speed-cards .card:nth-child(2) { animation-delay: 0.06s; }
+#network-verdict .speed-cards .card:nth-child(3) { animation-delay: 0.12s; }
+#network-verdict .speed-cards .card:nth-child(4) { animation-delay: 0.18s; }
+#network-verdict .speed-cards .card:nth-child(5) { animation-delay: 0.24s; }
+#network-verdict .speed-cards .card:nth-child(6) { animation-delay: 0.3s; }
+#network-upload-time:not([hidden]) { animation: rise 0.45s ease-out 0.3s backwards; }
+#network-note:not([hidden]) { animation: rise 0.45s ease-out 0.4s backwards; }
+#network-error:not([hidden]) { animation: rise 0.35s ease-out backwards; }
+.gauge-way svg { animation: rise 0.3s ease-out backwards; }
+.speed-go {
+  position: relative; width: 150px; height: 150px; border-radius: 50%; cursor: pointer;
+  font: inherit; font-size: 26px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text); background: radial-gradient(circle, rgba(139, 92, 246, 0.16), rgba(139, 92, 246, 0.04) 70%);
+  border: 3px solid var(--accent); box-shadow: 0 0 28px rgba(139, 92, 246, 0.35), inset 0 0 20px rgba(139, 92, 246, 0.2);
+}
+.speed-go:not(:disabled) { cursor: pointer; }
+.speed-go::before {
+  content: ""; position: absolute; inset: -3px; border-radius: 50%;
+  border: 2px solid var(--accent-light); opacity: 0; animation: speed-pulse 2.4s ease-out infinite;
+}
+.speed-go:hover:not(:disabled) { scale: 1.03; box-shadow: 0 0 40px rgba(139, 92, 246, 0.55), inset 0 0 24px rgba(139, 92, 246, 0.3); }
+.speed-go:active:not(:disabled) { scale: 0.98; }
+@keyframes speed-pulse {
+  0% { transform: scale(1); opacity: 0.7; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+.gauge { position: relative; width: min(300px, 100%); }
+.gauge svg { display: block; width: 100%; height: auto; overflow: visible; }
+.gauge-track, .gauge-fill { fill: none; stroke-width: 22; }
+.gauge-track { stroke: rgba(255, 255, 255, 0.09); }
+.gauge-fill { stroke: url(#gauge-fill); }
+.gauge-glow { fill: url(#gauge-glow); }
+.gauge-needle { fill: url(#gauge-needle); }
+.gauge-ticks text {
+  fill: var(--muted); opacity: 0.6; font-size: 13px; font-weight: 700;
+  text-anchor: middle; dominant-baseline: central; transition: fill 0.2s, opacity 0.2s;
+}
+.gauge-ticks text.passed { fill: var(--text); opacity: 1; }
+.gauge-readout {
+  position: absolute; left: 0; right: 0; top: 77%;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.gauge-value { font-size: 44px; font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+.gauge-unit { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 15px; }
+.gauge-way { display: inline-flex; color: var(--accent-light); }
+@media (prefers-reduced-motion: reduce) {
+  .speed-go::before, .speed-card *, .speed-card *::before { animation: none !important; }
+  .speed-stage > .speed-go, .speed-stage > .gauge { transition: none !important; }
+}
+.speed-line { margin: 0 0 12px; font-size: 14px; }
+.speed-line.good { color: var(--accent-light); font-weight: 600; }
+.speed-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 8px; }
+.speed-cards .thumb { border-radius: 8px; }
+.speed-cards .card-title { font-size: 13px; margin-top: 6px; }
+.speed-cards .card-label { font-size: 12px; }
+.speed-verdict .small { margin: 0 0 12px; font-size: 13px; }
+.speed-card .muted.small { font-size: 13px; margin: 0 0 14px; }
+@media (max-width: 600px) {
+  .speed-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .speed-meter { padding: 10px 12px; }
+  .speed-value { font-size: 20px; }
+}
 
 /* uploads_card: the two ways in, where to, and every download */
 .uploads-card { width: min(780px, 100%); }

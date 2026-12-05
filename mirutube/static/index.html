@@ -50,6 +50,13 @@
         <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
       </svg>
     </button>
+    <button id="network-button" class="icon-button" type="button" aria-label="Network speed" title="Network speed"
+            aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.2 17.5a9 9 0 1 1 15.6 0M12 13.5l4-5"/><circle cx="12" cy="14" r="1.3"/>
+      </svg>
+    </button>
     <button id="install-button" class="icon-button" type="button" aria-label="Install MiruTube as an app"
             title="Install MiruTube as an app" hidden>
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
@@ -63,16 +70,78 @@
         <path d="M19.73 9.93A8 8 0 0 0 5.7 7.1L4 9M4 5v4h4M4.27 14.07A8 8 0 0 0 18.3 16.9L20 15M20 19v-4h-4"/>
       </svg>
     </button>
-    <a href="/settings" id="settings-button" class="icon-button" aria-label="Settings" title="Settings">
+    <button id="settings-button" class="icon-button" type="button" aria-label="Settings" title="Settings"
+            aria-haspopup="dialog">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
            stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3"/>
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
       </svg>
-    </a>
+    </button>
     <span id="clock" class="clock"></span>
   </div>
 </header>
+
+<div id="settings" class="overlay" hidden>
+  <section class="overlay-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <button id="settings-close" class="icon-button small overlay-close" type="button" aria-label="Close" title="Close">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <h2 id="settings-title">Settings</h2>
+    <section class="panel">
+      <h2>Library folders</h2>
+      <ul id="folders" class="item-list"></ul>
+      <form id="add-folder" class="add-folder">
+        <input id="folder-path" type="text" placeholder="Full path of a folder" aria-label="Full path of a folder"
+               autocomplete="off" spellcheck="false">
+        <button type="submit">Add</button>
+      </form>
+      <p id="folders-local-only" class="muted" hidden>The library folders are changed on the computer MiruTube runs on.</p>
+      <p id="folders-error" class="error" role="alert" hidden></p>
+    </section>
+    <section class="panel">
+      <h2>Playback</h2>
+      <div class="setting-row">
+        <div class="setting-text">
+          <div class="setting-name" id="subtitle-size-label">Subtitle size</div>
+          <div class="muted">In proportion to the picture, on every device.</div>
+        </div>
+        <div id="subtitle-size" class="segmented" role="radiogroup" aria-labelledby="subtitle-size-label"></div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Downloads</h2>
+      <label class="setting-row" for="seed-torrents">
+        <span class="setting-text">
+          <span class="setting-name">Seed torrents after downloading</span>
+          <span class="muted">Share what was downloaded with others while this is on. For every device.</span>
+        </span>
+        <input id="seed-torrents" class="switch" type="checkbox" role="switch">
+      </label>
+    </section>
+    <section class="panel">
+      <h2>Language</h2>
+      <div class="setting-row">
+        <div class="setting-text">
+          <div class="setting-name" id="language-label">Language</div>
+          <div class="muted">The language of MiruTube on every device.</div>
+        </div>
+        <div id="language" class="segmented" role="radiogroup" aria-labelledby="language-label"></div>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Install MiruTube</h2>
+      <p id="install-state" class="muted"></p>
+      <button id="install-open" class="button" type="button">How to install</button>
+    </section>
+    <section class="panel">
+      <h2>Removed from the library</h2>
+      <ul id="excluded" class="item-list"></ul>
+      <p id="nothing-removed" class="muted" hidden>Nothing was removed. A video or a folder removed from the library shows here, to bring back.</p>
+    </section>
+  </section>
+</div>
 
 <div id="install-card" class="overlay" hidden>
   <section class="overlay-card install-card" role="dialog" aria-modal="true" aria-labelledby="install-title">
@@ -156,6 +225,64 @@
   </section>
 </div>
 
+<div id="network-card" class="overlay" hidden>
+  <section class="overlay-card speed-card" role="dialog" aria-modal="true" aria-labelledby="network-title">
+    <button id="network-close" class="icon-button small overlay-close" type="button" aria-label="Close" title="Close">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <h2 id="network-title">Network speed</h2>
+    <p class="muted">How fast this device reaches MiruTube over the home network, and which videos of the library
+      that is enough for.</p>
+    <div class="speed-meters">
+      <div class="speed-meter">
+        <span class="speed-name">Download speed</span>
+        <span id="network-down" class="speed-value">—</span>
+      </div>
+      <div class="speed-meter">
+        <span class="speed-name">Upload speed</span>
+        <span id="network-up" class="speed-value">—</span>
+      </div>
+    </div>
+    <div id="network-stage" class="speed-stage" data-state="idle">
+      <button id="network-start" class="speed-go" type="button"><span id="network-start-text">Start</span></button>
+      <div id="network-gauge" class="gauge">
+        <svg viewBox="0 0 300 304" aria-hidden="true">
+          <defs>
+            <linearGradient id="gauge-fill" gradientUnits="userSpaceOnUse" x1="60" y1="240" x2="210" y2="30">
+              <stop offset="0" stop-color="#5b21b6"/><stop offset="1" stop-color="#c4b5fd"/>
+            </linearGradient>
+            <radialGradient id="gauge-glow" gradientUnits="userSpaceOnUse" cx="150" cy="150" r="117">
+              <stop offset="0.35" stop-color="#8b5cf6" stop-opacity="0"/>
+              <stop offset="1" stop-color="#a78bfa" stop-opacity="0.32"/>
+            </radialGradient>
+            <linearGradient id="gauge-needle" gradientUnits="userSpaceOnUse" x1="262" y1="0" x2="195" y2="0">
+              <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff"/>
+            </linearGradient>
+          </defs>
+          <path id="network-gauge-glow" class="gauge-glow" d=""/>
+          <path class="gauge-track" d="M 59.49 240.51 A 128 128 0 1 1 240.51 240.51" pathLength="1"/>
+          <path id="network-gauge-fill" class="gauge-fill" d="M 59.49 240.51 A 128 128 0 1 1 240.51 240.51"
+                pathLength="1" stroke-dasharray="0 1"/>
+          <g id="network-gauge-ticks" class="gauge-ticks"></g>
+          <g id="network-gauge-needle" class="gauge-needle" transform="rotate(135 150 150)">
+            <path d="M 195 145 L 262 148.2 L 262 151.8 L 195 155 Z"/>
+          </g>
+        </svg>
+        <div class="gauge-readout">
+          <span id="network-gauge-value" class="gauge-value">0</span>
+          <span class="gauge-unit"><span id="network-gauge-way" class="gauge-way"></span>Mbit/s</span>
+        </div>
+      </div>
+    </div>
+    <div id="network-verdict" class="speed-verdict" hidden></div>
+    <p id="network-upload-time" class="speed-line" hidden></p>
+    <p id="network-error" class="error" role="alert" hidden></p>
+    <p id="network-note" class="muted small" hidden>Measured on this device, where it stands now: Wi-Fi changes from
+      room to room, and with whatever else uses it.</p>
+  </section>
+</div>
+
 <div id="drop-zone" class="drop-zone" hidden><div class="drop-zone-text">Drop to upload</div></div>
 
 <main id="home" class="view home">
@@ -209,60 +336,6 @@
   </div>
 </main>
 
-<main id="settings" class="view settings" hidden>
-  <h1>Settings</h1>
-  <section class="panel">
-    <h2>Library folders</h2>
-    <ul id="folders" class="item-list"></ul>
-    <form id="add-folder" class="add-folder">
-      <input id="folder-path" type="text" placeholder="Full path of a folder" aria-label="Full path of a folder"
-             autocomplete="off" spellcheck="false">
-      <button type="submit">Add</button>
-    </form>
-    <p id="folders-local-only" class="muted" hidden>The library folders are changed on the computer MiruTube runs on.</p>
-    <p id="folders-error" class="error" role="alert" hidden></p>
-  </section>
-  <section class="panel">
-    <h2>Playback</h2>
-    <div class="setting-row">
-      <div class="setting-text">
-        <div class="setting-name" id="subtitle-size-label">Subtitle size</div>
-        <div class="muted">In proportion to the picture, on every device.</div>
-      </div>
-      <div id="subtitle-size" class="segmented" role="radiogroup" aria-labelledby="subtitle-size-label"></div>
-    </div>
-  </section>
-  <section class="panel">
-    <h2>Downloads</h2>
-    <label class="setting-row" for="seed-torrents">
-      <span class="setting-text">
-        <span class="setting-name">Seed torrents after downloading</span>
-        <span class="muted">Share what was downloaded with others while this is on. For every device.</span>
-      </span>
-      <input id="seed-torrents" class="switch" type="checkbox" role="switch">
-    </label>
-  </section>
-  <section class="panel">
-    <h2>Language</h2>
-    <div class="setting-row">
-      <div class="setting-text">
-        <div class="setting-name" id="language-label">Language</div>
-        <div class="muted">The language of MiruTube on every device.</div>
-      </div>
-      <div id="language" class="segmented" role="radiogroup" aria-labelledby="language-label"></div>
-    </div>
-  </section>
-  <section class="panel">
-    <h2>Install MiruTube</h2>
-    <p id="install-state" class="muted"></p>
-    <button id="install-open" class="button" type="button">How to install</button>
-  </section>
-  <section class="panel">
-    <h2>Removed from the library</h2>
-    <ul id="excluded" class="item-list"></ul>
-    <p id="nothing-removed" class="muted" hidden>Nothing was removed. A video or a folder removed from the library shows here, to bring back.</p>
-  </section>
-</main>
 
 <div id="dialog" class="overlay dialog-backdrop" hidden>
   <section class="overlay-card dialog-card" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title"></section>

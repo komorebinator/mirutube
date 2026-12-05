@@ -8,7 +8,8 @@ after a rescan made in the background and announced to every page, a library
 made again serves the catalogue the last one saved at once, the continue list has one entry per playlist at the video to
 go on with, two event streams see each other appear, a report from one reach
 the other, a command reach only the device it names, and a closed one leave
-the list, and HTTPS and plain HTTP answer on one port (behaviour#library-only,
+the list, HTTPS and plain HTTP answer on one port, and the speed test sends and
+takes bytes without touching a file (behaviour#library-only, behaviour#speed-test,
 behaviour#resume, behaviour#new-files, behaviour#library-at-once, behaviour#audio-tracks,
 behaviour#devices, behaviour#short-links, behaviour#secure-at-home)."""
 
@@ -28,6 +29,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from urllib.parse import quote
 from xml.etree import ElementTree
 
@@ -966,15 +968,68 @@ class Server(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"/static/app.js", body)
         # every view at an address of its own (behaviour#short-links)
-        for url in ("/watch/" + I(EPISODE), "/playlist/" + I("library/Series"), "/settings"):
+        for url in ("/watch/" + I(EPISODE), "/playlist/" + I("library/Series")):
             status, _, page = self.request("GET", url)
             self.assertEqual((status, page), (200, body), url)
-        for url in ("/watch/", "/watch/A..B", "/playlist/x/y", "/settingsx"):
+        # settings are a card with no address of their own (decisions#settings-card)
+        for url in ("/watch/", "/watch/A..B", "/playlist/x/y", "/settings"):
             self.assertEqual(self.request("GET", url)[0], 404, url)
         status, headers, body = self.request("GET", "/thumb/" + I(EPISODE))
         self.assertEqual(status, 200)
         self.assertEqual(body[:2], b"\xff\xd8")
 
+
+    # ------------------------------------------------------- speed test
+
+    def test_speed_test_sends_for_as_long_as_it_is_read(self):
+        # server#speed_test: random bytes, sent until the client stops reading
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("GET", "/api/speed/down")
+            res = conn.getresponse()
+            self.assertEqual(res.status, 200)
+            self.assertEqual(res.getheader("Cache-Control"), "no-store")
+            data = res.read(4 << 20)
+        finally:
+            conn.close()
+        self.assertEqual(len(data), 4 << 20)
+        # random, so nothing on the way can make them smaller
+        self.assertGreater(len(zlib.compress(data[:1 << 20])), (1 << 20) * 0.99)
+        # the client went away, and the server goes on answering
+        self.assertEqual(self.get_json("/api/ping"), {"ok": True})
+
+    def test_speed_test_takes_what_is_sent_and_keeps_nothing(self):
+        # server#speed_test: what a page sends is read and thrown away
+        def files():
+            return sorted(os.path.join(d, f) for d, _, fs in os.walk(self.tmp) for f in fs
+                          if not f.startswith("mirutube.db"))
+        before = files()
+        data = os.urandom(3 << 20)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("POST", "/api/speed/up", body=data, headers={"Content-Type": "application/octet-stream"})
+            res = conn.getresponse()
+            self.assertEqual((res.status, json.loads(res.read())), (200, {"received": len(data)}))
+            # the same connection goes on to the next part, as the page sends them
+            conn.request("POST", "/api/speed/up", body=data[:1000], headers={"Content-Type": "application/octet-stream"})
+            res = conn.getresponse()
+            self.assertEqual((res.status, json.loads(res.read())), (200, {"received": 1000}))
+        finally:
+            conn.close()
+        self.assertEqual(files(), before)
+        status, _, _ = self.request("POST", "/api/speed/up", headers={"Content-Length": str(1 << 30)})
+        self.assertEqual(status, 413)
+
+    def test_every_video_has_its_bitrate(self):
+        # behaviour#speed-test compares a measured speed to each video's
+        # average bitrate: its size over its duration
+        cat = self.get_json("/api/catalogue")
+        episode = cat["videos"][I(EPISODE)]
+        size = os.path.getsize(os.path.join(self.tmp, EPISODE))
+        self.assertAlmostEqual(episode["bitrate"], size * 8 / episode["duration"], delta=1)
+        for v in cat["videos"].values():
+            if v["duration"]:
+                self.assertGreater(v["bitrate"], 0, v["title"])
 
     # ------------------------------------------------------ short-links
 

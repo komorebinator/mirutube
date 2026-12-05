@@ -46,7 +46,8 @@ export function notify(name, ...args) {
 // ------------------------------------------------------------------- routes
 
 // Every view has a short address of its own (behaviour#short-links): / home,
-// /playlist/<id> home narrowed to one playlist, /watch/<id>, /settings.
+// /playlist/<id> home narrowed to one playlist, /watch/<id>. Settings are a
+// card over them, with no address (decisions#settings-card).
 export const watchHref = (id) => "/watch/" + encodeURIComponent(id);
 export const playlistHref = (id) => "/playlist/" + encodeURIComponent(id);
 
@@ -60,7 +61,6 @@ export function currentRoute() {
       return { view, arg };
     }
   }
-  if (path === "/settings") return { view: "settings", arg: null };
   return { view: "home", arg: null };
 }
 

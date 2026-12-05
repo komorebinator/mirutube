@@ -1,4 +1,5 @@
-// settings: the library folders with the free space on each — changed only
+// settings_card, over whatever page is open, with no address of its own
+// (decisions#settings-card): the library folders with the free space on each — changed only
 // on the computer MiruTube runs on, shown read-only elsewhere
 // (decisions#settings-local) — what was removed from the library, each with
 // Bring back (behaviour#library-control), and the settings shared by the
@@ -128,11 +129,10 @@ $("add-folder").addEventListener("submit", async (e) => {
 export async function bringBack(path) {
   const r = await request("/api/library/restore", { path });
   if (!r.ok) await tell(t("It could not be brought back"), r.error);
-  await showSettings(false);
+  await load(false);
 }
 
-export async function showSettings(fresh = true) {
-  document.title = t("Settings") + " · MiruTube";
+async function load(fresh = true) {
   if (fresh) {
     showError(null);
     $("folder-path").value = "";
@@ -142,16 +142,49 @@ export async function showSettings(fresh = true) {
   render();
 }
 
+// ------------------------------------------------------------------ the card
+
+const card = $("settings");
+
+export async function openSettings() {
+  card.hidden = false;
+  card.querySelector(".overlay-card").scrollTop = 0;
+  $("settings-close").focus();
+  try {
+    await load();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+function closeSettings() {
+  card.hidden = true;
+}
+
+// Whether the card is the one on top: install_card and confirm_dialog open
+// over it, and Escape closes those first.
+function onTop() {
+  const open = [...document.querySelectorAll(".overlay:not([hidden])")];
+  return open.length > 0 && open[open.length - 1] === card;
+}
+
+$("settings-button").addEventListener("click", openSettings);
+$("settings-close").addEventListener("click", closeSettings);
+card.addEventListener("click", (e) => { if (e.target === card) closeSettings(); });
+// in the capture phase, before the card on top of it closes on the same key
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !card.hidden && onTop()) closeSettings();
+}, true);
+
 listen("settings", () => {
   if (!$("settings").hidden) renderShared();
 });
 
 listen("rescanned", () => {
-  if (!$("settings").hidden) showSettings(false);
+  if (!$("settings").hidden) load(false);
 });
 
 listen("language", () => {
   if ($("settings").hidden || !settings) return;
-  document.title = t("Settings") + " · MiruTube";
   render();
 });

@@ -56,7 +56,6 @@ export function clearSearch() {
 search.addEventListener("input", () => {
   state.query = search.value;
   if (onWatch()) showResults();
-  else if (currentRoute().view === "settings") navigate("/"); // the grid it filters is on home
   else notify("query");
 });
 search.addEventListener("focus", showResults);

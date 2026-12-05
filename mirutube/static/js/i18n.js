@@ -144,6 +144,30 @@ const RU = {
   "There is no library folder yet: add one in Settings, on the computer MiruTube runs on.":
     "Папки библиотеки пока нет: добавьте её в настройках на компьютере, где работает MiruTube.",
 
+  // network_button and network_card
+  "Network speed": "Скорость сети",
+  "How fast this device reaches MiruTube over the home network, and which videos of the library that is enough for.":
+    "Насколько быстро это устройство связывается с MiruTube по домашней сети и для каких видео из библиотеки этого хватит.",
+  "Download speed": "Скачивание",
+  "Upload speed": "Загрузка",
+  "Start": "Начать",
+  "Again": "Ещё раз",
+  "Mbit/s": "Мбит/с",
+  "{} Mbit/s": "{} Мбит/с",
+  "needs {}": "нужно {}",
+  "{} of {} · up to {}": "{} из {} · до {}",
+  "{} videos": { one: "{} видео", few: "{} видео", many: "{} видео", other: "{} видео" },
+  "and {} more": { one: "и ещё {}", few: "и ещё {}", many: "и ещё {}", other: "и ещё {}" },
+  "The network looks fast enough for any video in the library.":
+    "Судя по всему, скорости сети хватит для любого видео из библиотеки.",
+  "The library has no videos to compare with yet.": "В библиотеке пока нет видео, с которыми можно сравнить.",
+  "Too heavy for this speed — these may stop to load as they play:":
+    "Для такой скорости слишком тяжёлые — могут останавливаться на подгрузку:",
+  "10 GB would come in from this device in about {}.": "10 ГБ загрузятся с этого устройства примерно за {}.",
+  "The measurement failed: the server could not be reached.": "Замер не удался: сервер недоступен.",
+  "Measured on this device, where it stands now: Wi-Fi changes from room to room, and with whatever else uses it.":
+    "Замерено на этом устройстве, там, где оно сейчас: Wi-Fi меняется от комнаты к комнате и от того, что ещё пользуется сетью.",
+
   // home
   "Continue watching": "Продолжить просмотр",
   "Scroll left": "Прокрутить влево",

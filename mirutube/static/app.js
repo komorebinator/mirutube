@@ -1,6 +1,6 @@
 // MiruTube's page: top_bar and now_playing on every page, and between them
-// home (/, or /playlist/<id> narrowed to one playlist), watch (/watch/<id>)
-// or settings (/settings), each at an address of its own
+// home (/, or /playlist/<id> narrowed to one playlist) or watch (/watch/<id>),
+// each at an address of its own; settings are a card over either
 // (behaviour#short-links). Positions are kept by the
 // server, not the browser, so a video continues on whichever device it is
 // opened next (behaviour#resume); every open page is also a device the others
@@ -12,17 +12,18 @@
 // first, so it reads index.html's words before any part writes over them
 import { setLanguage, onLanguage } from "./js/i18n.js";
 import { $ } from "./js/dom.js";
-import { state, setRouter, currentRoute, notify, listen, loadCatalogue, navigate } from "./js/state.js";
+import { state, setRouter, currentRoute, notify, listen, navigate } from "./js/state.js";
 import { checkSecure } from "./js/install.js";
 import { closeResults, showAddress } from "./js/topbar.js";
 import { showHome } from "./js/home.js";
 import { showWatch, leaveWatch } from "./js/watch.js";
-import { showSettings } from "./js/settings.js";
+import "./js/settings.js";
 import { openEvents } from "./js/devices.js";
 import { render as renderBar, closeMenus } from "./js/bar.js";
 import "./js/uploads.js";
+import "./js/network.js";
 
-const VIEWS = ["home", "watch", "settings"];
+const VIEWS = ["home", "watch"];
 
 export async function route() {
   const { view, arg } = currentRoute();
@@ -36,11 +37,6 @@ export async function route() {
   notify("route");
   try {
     if (view === "watch") await showWatch(arg);
-    else if (view === "settings") {
-      // the bar still shows the video last watched
-      if (!state.catalogue) loadCatalogue().catch((e) => console.error(e));
-      await showSettings();
-    }
     else await showHome(view === "playlist" ? arg : null);
   } catch (e) {
     console.error(e);

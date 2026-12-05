@@ -4,7 +4,7 @@ of its own — as devices, each a browser context of its own: moving playback
 and what comes with it, a device never touched, full screen and its clock,
 subtitles above the bar and their size, Continue watching following another
 device, the playlist growing while a video plays, an upload from the page,
-and the household's language.
+the speed test, and the household's language.
 
 Needs Podman; skipped where there is none."""
 
@@ -112,7 +112,7 @@ class Page(unittest.TestCase):
         # it leaves what it plays before it goes: a closed tab stays in the
         # devices list for a few seconds, as a reload must not drop it
         self.addCleanup(page.close)
-        self.addCleanup(lambda: page.goto(self.base + "/settings"))
+        self.addCleanup(lambda: page.goto(self.base + "/"))
         page.goto(self.base + "/")
         page.eval("localStorage.setItem('mirutube.device-name', %s)" % json.dumps(name))
         page.goto(self.base + "/")
@@ -284,6 +284,22 @@ class Page(unittest.TestCase):
         phone.wait("[...document.querySelectorAll('#jobs .job-state')].some((x) => x.textContent === 'Done')",
                    message="the upload is not shown as done")
 
+    def test_speed_test_on_the_computers_own_network(self):
+        # behaviour#speed-test#scenarios#fast-enough: over the computer's own
+        # network every video of the test library is light enough
+        phone = self.device("Phone speed")
+        phone.click("#network-button")
+        phone.wait("!document.getElementById('network-card').hidden")
+        phone.click("#network-start")
+        phone.wait("!document.getElementById('network-verdict').hidden", timeout=60,
+                   message="the speed test did not end")
+        for meter in ("network-down", "network-up"):
+            text = phone.eval("document.getElementById('%s').textContent" % meter)
+            self.assertRegex(text, r"^[\d.,\s ]+ Mbit/s$", meter)
+        self.assertEqual(phone.eval("document.querySelector('#network-verdict .speed-line').textContent"),
+                         "The network looks fast enough for any video in the library.")
+        self.assertFalse(phone.eval("document.getElementById('network-upload-time').hidden"))
+
     def test_the_household_chooses_the_language(self):
         # behaviour#languages#scenarios#browser-language, #household and #message
         self.addCleanup(self.post, "/api/settings/shared", {"language": "auto"})
@@ -297,12 +313,13 @@ class Page(unittest.TestCase):
                      message="a browser preferring Russian does not show MiruTube in Russian")
         self.assertEqual(russian.eval("document.getElementById('search').placeholder"), "Поиск")
         laptop = self.device("Laptop language")
-        laptop.goto(self.base + "/settings")
+        laptop.click("#settings-button")
         laptop.wait("!!document.querySelector('#language button[lang=ru]')")
-        # below the fold of the settings page: brought into view, as a user scrolls to it
+        # below the fold of the settings card: brought into view, as a user scrolls to it
         laptop.eval("document.getElementById('language').scrollIntoView({block: 'center'})")
         laptop.click("#language button[lang=ru]")
-        laptop.wait("document.documentElement.lang === 'ru' && document.title.startsWith('Настройки')",
+        laptop.wait("document.documentElement.lang === 'ru' && "
+                    "document.getElementById('settings-title').textContent === 'Настройки'",
                     message="Russian chosen in settings did not turn the page Russian")
         tv.wait("document.documentElement.lang === 'ru' && %s === 'Библиотека'" % heading,
                 message="Russian chosen on another device did not reach the TV")
