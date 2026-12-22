@@ -1,10 +1,11 @@
 # image_promote: a published release copies the `experimental` image — the
 # one check_image ran against and the maintainer used — to the release's
 # version and to `latest`, by its digest and without building it again, and
-# attaches the files MiruTube is installed from. It refuses when what the image
-# is built from changed between the image's commit and the release's tag, or
-# when the version the image says is not the release's: the image would not be
-# that release's.
+# attaches the files MiruTube is installed from. check_release refuses unless
+# the image says exactly the release's version, built from the commit that
+# set it, with nothing it is built from changed since: the version on GitHub
+# and the one MiruTube says are then the same. Whatever stops it puts the
+# release back to a draft, so no published release stands without its image.
 name: release
 
 on:
@@ -21,42 +22,34 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
       TAG: ${{ github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ github.event.release.tag_name }}
+          # the whole history: the commits after the version are counted from it
           fetch-depth: 0
       - name: Log in
         run: echo "${{ secrets.GITHUB_TOKEN }}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: The image checked, and its commit
+      - name: The image checked
         id: checked
         run: |
           digest="$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE:experimental")"
-          revision="$(skopeo inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' \
-                      "docker://$IMAGE@$digest")"
-          version="$(skopeo inspect --format '{{index .Labels "org.opencontainers.image.version"}}' \
-                     "docker://$IMAGE@$digest")"
-          echo "experimental is $digest, built from $revision, says $version"
+          skopeo inspect --config "docker://$IMAGE@$digest" > "$RUNNER_TEMP/config.json"
+          echo "experimental is $digest"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Refuse an image that is not this release's
-        run: |
-          revision="${{ steps.checked.outputs.revision }}"
-          git merge-base --is-ancestor "$revision" "$TAG" \
-            || { echo "::error::experimental was built from $revision, which $TAG does not contain"; exit 1; }
-          changed="$(git diff --name-only "$revision" "$TAG" -- mirutube Containerfile image .containerignore spec/MiruTube.yaml)"
-          if [ -n "$changed" ]; then
-            echo "::error::what the image is built from changed since $revision:"; echo "$changed"; exit 1
-          fi
-          version="${{ steps.checked.outputs.version }}"
-          [ "$version" = "$TAG" ] \
-            || { echo "::error::experimental says version '$version', not $TAG: raise the version first"; exit 1; }
+      - name: Refuse an image that does not say this release's version
+        run: python3 tools/check_release.py "$TAG" "$RUNNER_TEMP/config.json"
+      # before the image, so nothing can fail once `latest` is moved
+      - name: Attach the files MiruTube is installed from
+        run: gh release upload "$TAG" mirutube.container nvidia.conf experimental.conf --clobber
       - name: Promote
         run: |
           for tag in "$TAG" latest; do
             skopeo copy --all "docker://$IMAGE@${{ steps.checked.outputs.digest }}" "docker://$IMAGE:$tag"
           done
-      - name: Attach the files MiruTube is installed from
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" mirutube.container nvidia.conf experimental.conf --clobber
+      - name: Back to a draft, as it has no image
+        if: failure()
+        run: |
+          gh release edit "$TAG" --draft=true
+          echo "::error::$TAG is a draft again: its image was not promoted (see the steps above)"

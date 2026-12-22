@@ -17,10 +17,9 @@ from mirutube import version
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL = "localhost/mirutube:test"
-# what the image is built from (@MiruTubeWorkflow#components#image_build)
-BUILD_PATHS = ("mirutube", "Containerfile", "image", ".containerignore", "spec/MiruTube.yaml")
-REVISION_LABEL = "org.opencontainers.image.revision"
-VERSION_LABEL = "org.opencontainers.image.version"
+# what the image is built from (@MiruTubeWorkflow#components#image_build),
+# as image_promote compares it too
+from tools.check_release import BUILD_PATHS, REVISION_LABEL, VERSION_LABEL  # noqa: E402
 
 _image = None
 

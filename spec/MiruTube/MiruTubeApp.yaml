@@ -998,6 +998,11 @@ tests:
     command: python -m unittest tests.test_certificates
     verifies:
       - behaviour#secure-at-home
+  - id: release
+    description: "@MiruTubeWorkflow#components#check_release on a scratch repository, with image configurations as `skopeo inspect --config` gives them: an image built from the commit that set the version is promoted under its tag, also when the tag lies on a later commit that changes nothing the image is built from; refused are an image built after the version, saying it and changes after it, one saying another version, one whose label and environment disagree, one not in the tag's history, one past which what the image is built from changed, and one with no revision label"
+    command: python -m unittest tests.test_release
+    verifies:
+      - behaviour#which-version
   - id: container
     description: "runs image as service does — the image named by `MIRUTUBE_TEST_IMAGE`, pulled and refused unless it is `main`'s (@MiruTubeWorkflow#recipes#check_image), else one built from the working tree — against a test library outside the user's home: the page and a video are served, the image says the version, the commits after it and the commit version#functions#of_source reads from the source it was built from, in its labels and in settings, a folder added in settings by its path on the computer is scanned, what the server keeps is written to the mounted data folder and owned by the user, ffmpeg in the image has the VAAPI encoders and NVENC, a piece of a video is transcoded on this computer's GPU by the encoder the server chose (skipped where there is no GPU), and libtorrent imports and yt-dlp and Deno run in it, and tests#downloads pass inside it; Quadlet, run as a dry run on service and its NVIDIA and experimental drop-ins, makes a user service with the network, user, groups, mounts and devices described"
     command: python -m unittest tests.test_container
