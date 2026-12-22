@@ -607,7 +607,7 @@ class Page(unittest.TestCase):
                    message="the upload is not shown as done")
 
     def test_space_plays_and_pauses_wherever_the_focus_is(self):
-        # behaviour#space-anywhere#scenarios#after-a-button, #after-the-volume and #typing
+        # behaviour#keys-anywhere#scenarios#after-a-button, #after-the-volume and #typing
         tv = self.device("TV space")
         tv.click("#library-heading")  # someone touched the TV
         self.play_here(tv, EP[2])
@@ -634,6 +634,85 @@ class Page(unittest.TestCase):
         time.sleep(0.5)
         self.assertEqual(tv.eval("document.getElementById('search').value"), " ")
         self.assertFalse(self.player(tv, "paused"), "Space typed in search paused the video")
+
+    def wait_time(self, page, low, high, message, timeout=20):
+        """Waits until the video on `page` stands between `low` and `high`:
+        a jump forward is waited for only briefly, so that the video playing
+        on does not pass for it."""
+        page.wait("(() => { const t = document.getElementById('player').currentTime; return t >= %f && t <= %f; })()"
+                  % (low, high), timeout=timeout, message="%s: at %s" % (message, self.player(page, "currentTime")))
+
+    def test_keys_of_a_video_site_wherever_the_focus_is(self):
+        # behaviour#keys-anywhere#scenarios#arrows-on-a-slider and #russian-layout
+        tv = self.device("TV keys")
+        tv.click("#library-heading")
+        self.play_here(tv, EP[0])
+        tv.eval("document.getElementById('player').volume = 0.8")
+        tv.eval("document.getElementById('player').currentTime = 20")
+        self.wait_time(tv, 20, 22, "the episode did not go to 0:20")
+        tv.eval("document.getElementById('np-volume').focus()")
+        now = self.player(tv, "currentTime")
+        tv.press("ArrowRight")
+        self.wait_time(tv, now + 4.5, now + 7, "→ on the volume slider did not go on 5 seconds", timeout=1.5)
+        tv.press("ArrowDown")
+        tv.wait("Math.abs(document.getElementById('player').volume - 0.75) < 0.001",
+                message="↓ on the volume slider did not lower the volume by 5%%: %s" % self.player(tv, "volume"))
+        tv.wait("Math.abs(Number(document.getElementById('np-volume').value) - 0.75) < 0.001",
+                message="the volume slider does not show 75%")
+        now = self.player(tv, "currentTime")
+        tv.press("ArrowLeft")
+        self.wait_time(tv, now - 5.5, now - 3, "← did not go back 5 seconds")
+        now = self.player(tv, "currentTime")
+        tv.press("j")
+        self.wait_time(tv, now - 10.5, now - 8, "J did not go back 10 seconds")
+        now = self.player(tv, "currentTime")
+        tv.press("l")
+        self.wait_time(tv, now + 9.5, now + 12, "L did not go on 10 seconds", timeout=1.5)
+        tv.press("ArrowUp")
+        tv.wait("Math.abs(document.getElementById('player').volume - 0.8) < 0.001", message="↑ did not raise the volume")
+        tv.press("m")
+        tv.wait("document.getElementById('player').muted", message="M did not mute")
+        tv.press("m")
+        tv.wait("!document.getElementById('player').muted", message="M did not unmute")
+        self.assertFalse(self.player(tv, "paused"), "a key paused the episode")
+        # the key marked F on a Russian keyboard types а
+        tv.press("а", code="KeyF")
+        tv.wait("!!document.fullscreenElement", message="F on a Russian layout did not go full screen")
+        tv.press("f")
+        tv.wait("!document.fullscreenElement", message="F did not leave full screen")
+        tv.press("N", code="KeyN", shift=True)
+        tv.wait("location.pathname === '/watch/%s'" % EP[1], message="Shift+N did not open the next episode")
+
+    def test_keys_act_on_the_device_the_bar_shows(self):
+        # behaviour#keys-anywhere#scenarios#on-another-device
+        tv, phone = self.device("TV far keys"), self.device("Phone far keys")
+        tv.click("#library-heading")
+        self.play_here(tv, EP[0])
+        tv.eval("document.getElementById('player').currentTime = 25")
+        self.wait_time(tv, 25, 27, "the episode did not go to 0:25")
+        phone.wait("document.getElementById('np-where').textContent.includes('TV far keys')",
+                   message="the phone's bar does not show the TV")
+        now = self.player(tv, "currentTime")
+        phone.press("j")
+        self.wait_time(tv, now - 10.5, now - 7, "J on the phone did not take the TV back 10 seconds")
+        phone.press("m")
+        tv.wait("document.getElementById('player').muted", message="M on the phone did not mute the TV")
+        phone.press("f")
+        phone.wait("!!document.fullscreenElement", message="F on the phone did not put the phone in full screen")
+        self.assertFalse(tv.eval("!!document.fullscreenElement"), "F on the phone put the TV in full screen")
+        phone.press("N", code="KeyN", shift=True)
+        tv.wait("location.pathname === '/watch/%s'" % EP[1], message="Shift+N on the phone did not move the TV on")
+
+    def test_arrows_scroll_home_with_nothing_playing(self):
+        # behaviour#keys-anywhere#scenarios#home-scrolls
+        laptop = self.device("Laptop scroll")
+        laptop.send("Emulation.setDeviceMetricsOverride", width=800, height=300, deviceScaleFactor=1, mobile=False)
+        laptop.wait("document.scrollingElement.scrollHeight > innerHeight + 100",
+                    message="home is not taller than the window")
+        laptop.click("#library-heading")
+        laptop.press("ArrowDown")
+        laptop.press("ArrowDown")
+        laptop.wait("scrollY > 0", message="↓ did not scroll home")
 
     def test_speed_test_on_the_computers_own_network(self):
         # behaviour#speed-test#scenarios#fast-enough: over the computer's own

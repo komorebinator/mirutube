@@ -30,8 +30,8 @@ export function formatTime(seconds) {
 const NOT_TEXT = new Set(["range", "checkbox", "radio", "button", "submit", "reset", "file", "color", "image"]);
 
 // Whether a key press belongs to a field the user types text in, so the page's
-// own keys leave it alone (behaviour#space-anywhere). A slider or a switch is
-// not one: Space on it is the page's like anywhere else.
+// own keys leave it alone (behaviour#keys-anywhere). A slider or a switch is
+// not one: a key on it is the page's like anywhere else.
 export function typing(target) {
   if (!target || !target.tagName) return false;
   const tag = target.tagName.toLowerCase();

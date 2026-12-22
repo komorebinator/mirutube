@@ -285,12 +285,7 @@ seek.addEventListener("change", () => {
 
 // volume: the speaker mutes and unmutes; the slider sets the volume, sent
 // to another device a few times a second while it moves
-$("np-mute").addEventListener("click", () => {
-  const t = target();
-  const quiet = !!t.muted || t.volume === 0;
-  if (quiet && t.volume === 0) act("volume", { volume: 0.5, muted: false });
-  else act("volume", { muted: !quiet });
-});
+$("np-mute").addEventListener("click", () => toggleMute());
 volume.addEventListener("input", () => {
   volumeMoving = true;
   volume.style.setProperty("--progress", (Number(volume.value) * 100).toFixed(0) + "%");
@@ -326,24 +321,74 @@ $("fullscreen-button").addEventListener("click", () => {
 player.addEventListener("pause", () => holdBar("paused", true));
 player.addEventListener("play", () => holdBar("paused", false));
 
-// Space plays and pauses what the bar shows, as on any video site, wherever
-// the focus is (behaviour#space-anywhere): its default is prevented on the way
-// down and on the way up, since a focused button is pressed by the browser
-// when Space is released, so the full screen button just used would otherwise
-// leave full screen instead. It still reaches the page's other listeners —
-// screen's shows the bar over a full-screen video on any key.
-function spaceForPage(e) {
-  if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey || typing(e.target)) return false;
-  return target().kind !== "none";
+// The keys of a video site, wherever the focus is (behaviour#keys-anywhere),
+// acting through act() on what the bar shows, here or on another device.
+// Their default is prevented, so the button or slider with the focus is not
+// pressed or moved as well; Space's on the way up too, since a focused button
+// is pressed by the browser when Space is released, and the full screen
+// button just used would otherwise leave full screen. They still reach the
+// page's other listeners — screen's shows the bar over a full-screen video on
+// any key. Letters are matched by where the key is (`code`), not by what it
+// types, so a Russian layout's `а` is F.
+const SEEK_KEYS = { ArrowLeft: -5, ArrowRight: 5, KeyJ: -10, KeyL: 10 };
+const VOLUME_KEYS = { ArrowUp: 0.05, ArrowDown: -0.05 };
+const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
+
+function toggleMute() {
+  const t = target();
+  const quiet = !!t.muted || t.volume === 0;
+  if (quiet && t.volume === 0) act("volume", { volume: 0.5, muted: false });
+  else act("volume", { muted: !quiet });
 }
+
+function seekBy(seconds) {
+  const t = target();
+  const end = t.duration || Infinity;
+  act("seek", { position: Math.max(0, Math.min(end, (t.position || 0) + seconds)) });
+}
+
+function volumeBy(step) {
+  const t = target();
+  const level = Math.round(Math.max(0, Math.min(1, (t.volume || 0) + step)) * 100) / 100;
+  if (step > 0) act("volume", { volume: level, muted: false });
+  else act("volume", level > 0 ? { volume: level } : { volume: 0 });
+}
+
+// What a key does on the page, {run, once}, or null when it is not the page's.
+function pageKey(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey || typing(e.target)) return null;
+  // the search drop-down moves through what it found with the arrows, and a
+  // card over the page scrolls with them
+  if (ARROWS.has(e.key) && ((e.target.closest && e.target.closest("#search-results"))
+    || document.querySelector(".overlay:not([hidden])"))) return null;
+  const t = target();
+  const plays = t.kind === "local" || t.kind === "remote";
+  if (e.shiftKey) {
+    if (!plays) return null;
+    if (e.code === "KeyN") return { once: true, run: () => act("next") };
+    if (e.code === "KeyP") return { once: true, run: () => act("previous") };
+    return null;
+  }
+  if (e.key === " " || e.code === "KeyK") {
+    return t.kind === "none" ? null : { once: true, run: () => act(target().playing ? "pause" : "play") };
+  }
+  if (e.code === "KeyF") return { once: true, run: () => act("fullscreen", { fullscreen: !isFullscreen() }) };
+  if (!plays) return null; // with nothing playing, the arrows scroll the page
+  const key = ARROWS.has(e.key) ? e.key : e.code;
+  if (key in SEEK_KEYS) return { once: false, run: () => seekBy(SEEK_KEYS[key]) };
+  if (key in VOLUME_KEYS) return { once: false, run: () => volumeBy(VOLUME_KEYS[key]) };
+  if (e.code === "KeyM") return { once: true, run: toggleMute };
+  return null;
+}
+
 window.addEventListener("keydown", (e) => {
-  if (!spaceForPage(e)) return;
+  const key = pageKey(e);
+  if (!key) return;
   e.preventDefault();
-  if (e.repeat) return; // held down, it acts once
-  act(target().playing ? "pause" : "play");
+  if (e.repeat && key.once) return; // held down, it acts once
+  key.run();
 }, true);
 window.addEventListener("keyup", (e) => {
-  if (!spaceForPage(e)) return;
-  e.preventDefault();
+  if (e.key === " " && pageKey(e)) e.preventDefault();
 }, true);
 

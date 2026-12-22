@@ -233,6 +233,27 @@ class Page:
                   windowsVirtualKeyCode=32, text=" ")
         self.send("Input.dispatchKeyEvent", type="keyUp", key=" ", code="Space", windowsVirtualKeyCode=32)
 
+    # what a keyboard sends for a key: its key code, and where it is
+    KEYS = {"ArrowLeft": (37, "ArrowLeft"), "ArrowRight": (39, "ArrowRight"), "ArrowUp": (38, "ArrowUp"),
+            "ArrowDown": (40, "ArrowDown")}
+
+    def press(self, key, code=None, shift=False, text=None):
+        """A key pressed and released to whatever has the focus: `key` what it
+        types or names (`j`, `а`, `ArrowLeft`), `code` where it is on the
+        keyboard (`KeyJ`, `KeyF`), with Shift held when `shift`."""
+        if key in self.KEYS:
+            vk, code = self.KEYS[key]
+        else:
+            code = code or "Key" + key.upper()
+            vk = ord(code[-1]) if code.startswith("Key") else ord(key.upper())
+            text = key if text is None else text
+        down = dict(type="keyDown", key=key, code=code, windowsVirtualKeyCode=vk, modifiers=8 if shift else 0)
+        if text:
+            down["text"] = text
+        self.send("Input.dispatchKeyEvent", **down)
+        self.send("Input.dispatchKeyEvent", type="keyUp", key=key, code=code, windowsVirtualKeyCode=vk,
+                  modifiers=8 if shift else 0)
+
     def type(self, text):
         """`text` typed into whatever has the focus, as a keyboard would."""
         self.send("Input.insertText", text=text)
