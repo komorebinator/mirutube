@@ -164,7 +164,7 @@ class Browser:
         context = self.session.send("Target.createBrowserContext")["browserContextId"]
         target = self.session.send("Target.createTarget", url="about:blank", browserContextId=context,
                                    width=width, height=height)["targetId"]
-        page = Page(Session("ws://127.0.0.1:%d/devtools/page/%s" % (self.port, target)))
+        page = Page(Session("ws://127.0.0.1:%d/devtools/page/%s" % (self.port, target)), self.session, context)
         page.send("Page.enable")
         page.send("Runtime.enable")
         page.send("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1,
@@ -176,8 +176,10 @@ class Browser:
 
 
 class Page:
-    def __init__(self, session):
+    def __init__(self, session, browser=None, context=None):
         self.session = session
+        self.browser = browser    # the browser's own session, which closes the page's context
+        self.context = context
 
     def send(self, method, **params):
         return self.session.send(method, **params)
@@ -237,4 +239,13 @@ class Page:
         self.send("DOM.setFileInputFiles", files=list(paths), nodeId=node)
 
     def close(self):
+        """Closes the page with its browser context, so a device a test is
+        done with stops running — its event stream, its player — rather than
+        piling up beside the next tests' devices."""
         self.session.close()
+        if self.browser is not None and self.context is not None:
+            try:
+                self.browser.send("Target.disposeBrowserContext", browserContextId=self.context)
+            except Exception:
+                pass  # the browser is going away with the test anyway
+            self.context = None
