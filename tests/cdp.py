@@ -223,6 +223,13 @@ class Page:
     def mouse(self, x, y):
         self.send("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
 
+    def space(self):
+        """Space pressed and released, as a keyboard sends it, to whatever has
+        the focus."""
+        self.send("Input.dispatchKeyEvent", type="keyDown", key=" ", code="Space",
+                  windowsVirtualKeyCode=32, text=" ")
+        self.send("Input.dispatchKeyEvent", type="keyUp", key=" ", code="Space", windowsVirtualKeyCode=32)
+
     def set_files(self, selector, paths):
         """Chooses files in a file input, as its picker does."""
         root = self.send("DOM.getDocument")["root"]["nodeId"]

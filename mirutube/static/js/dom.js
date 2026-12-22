@@ -26,10 +26,15 @@ export function formatTime(seconds) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-// Whether a key press belongs to a field the user types in, so the page's own
-// keys leave it alone.
+// Inputs that take no text: a key pressed on one of them is the page's.
+const NOT_TEXT = new Set(["range", "checkbox", "radio", "button", "submit", "reset", "file", "color", "image"]);
+
+// Whether a key press belongs to a field the user types text in, so the page's
+// own keys leave it alone (behaviour#space-anywhere). A slider or a switch is
+// not one: Space on it is the page's like anywhere else.
 export function typing(target) {
   if (!target || !target.tagName) return false;
   const tag = target.tagName.toLowerCase();
-  return tag === "input" || tag === "textarea" || tag === "select" || !!target.isContentEditable;
+  if (tag === "input") return !NOT_TEXT.has((target.type || "text").toLowerCase());
+  return tag === "textarea" || !!target.isContentEditable;
 }

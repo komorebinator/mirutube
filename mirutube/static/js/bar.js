@@ -326,14 +326,24 @@ $("fullscreen-button").addEventListener("click", () => {
 player.addEventListener("pause", () => holdBar("paused", true));
 player.addEventListener("play", () => holdBar("paused", false));
 
-// Space plays and pauses what the bar shows, as on any video site
-document.addEventListener("keydown", (e) => {
-  if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey || typing(e.target)) return;
-  const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
-  if (tag === "button" || tag === "a") return;
-  const t = target();
-  if (t.kind === "none") return;
+// Space plays and pauses what the bar shows, as on any video site, wherever
+// the focus is (behaviour#space-anywhere): its default is prevented on the way
+// down and on the way up, since a focused button is pressed by the browser
+// when Space is released, so the full screen button just used would otherwise
+// leave full screen instead. It still reaches the page's other listeners —
+// screen's shows the bar over a full-screen video on any key.
+function spaceForPage(e) {
+  if (e.key !== " " || e.ctrlKey || e.altKey || e.metaKey || typing(e.target)) return false;
+  return target().kind !== "none";
+}
+window.addEventListener("keydown", (e) => {
+  if (!spaceForPage(e)) return;
   e.preventDefault();
-  act(t.playing ? "pause" : "play");
-});
+  if (e.repeat) return; // held down, it acts once
+  act(target().playing ? "pause" : "play");
+}, true);
+window.addEventListener("keyup", (e) => {
+  if (!spaceForPage(e)) return;
+  e.preventDefault();
+}, true);
 

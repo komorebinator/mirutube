@@ -4,7 +4,7 @@ of its own — as devices, each a browser context of its own: moving playback
 and what comes with it, a device never touched, full screen and its clock,
 subtitles above the bar and their size, Continue watching following another
 device, the playlist growing while a video plays, an upload from the page,
-the speed test, and the household's language.
+Space wherever the focus is, the speed test, and the household's language.
 
 Needs Podman; skipped where there is none."""
 
@@ -283,6 +283,35 @@ class Page(unittest.TestCase):
             self.assertEqual(a.read(), b.read())
         phone.wait("[...document.querySelectorAll('#jobs .job-state')].some((x) => x.textContent === 'Done')",
                    message="the upload is not shown as done")
+
+    def test_space_plays_and_pauses_wherever_the_focus_is(self):
+        # behaviour#space-anywhere#scenarios#after-a-button, #after-the-volume and #typing
+        tv = self.device("TV space")
+        tv.click("#library-heading")  # someone touched the TV
+        self.play_here(tv, EP[2])
+        paused = "document.getElementById('player').paused"
+        tv.click("#speed-button")
+        tv.wait("document.getElementById('speed-button').getAttribute('aria-expanded') === 'true'")
+        tv.click("#speed-button")
+        tv.wait("document.getElementById('speed-button').getAttribute('aria-expanded') !== 'true'")
+        self.assertEqual(tv.eval("document.activeElement.id"), "speed-button")
+        tv.space()
+        tv.wait(paused, message="Space on the speed button did not pause")
+        time.sleep(0.5)
+        self.assertNotEqual(tv.eval("document.getElementById('speed-button').getAttribute('aria-expanded')"),
+                            "true", "Space pressed the speed button too")
+        tv.eval("document.getElementById('np-volume').focus()")
+        tv.space()
+        tv.wait("!" + paused, message="Space on the volume slider did not play")
+        tv.space()
+        tv.wait(paused, message="Space on the volume slider did not pause")
+        tv.space()
+        tv.wait("!" + paused)
+        tv.eval("document.getElementById('search').focus()")
+        tv.space()
+        time.sleep(0.5)
+        self.assertEqual(tv.eval("document.getElementById('search').value"), " ")
+        self.assertFalse(self.player(tv, "paused"), "Space typed in search paused the video")
 
     def test_speed_test_on_the_computers_own_network(self):
         # behaviour#speed-test#scenarios#fast-enough: over the computer's own

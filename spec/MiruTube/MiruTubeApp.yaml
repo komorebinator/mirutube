@@ -566,6 +566,21 @@ behaviour:
         given: an episode plays on watch
         when: a title is typed into search
         then: the matches drop down under the box, and the episode keeps playing with sound until one of them is chosen
+  - id: space-anywhere
+    description: "Space plays and pauses what now_playing shows wherever the focus happens to be on the page — on a button or a slider just used, in a menu or a card opened over the page — and does nothing else there: it never presses the button that has the focus, so a press of full screen or of a bar's menu followed by Space pauses the video rather than leaving full screen or opening the menu again. Only a field where text is typed — search, a link, a folder's path — keeps Space for typing, since there it is a character. Held down, it acts once."
+    scenarios:
+      - id: after-a-button
+        given: an episode plays on watch, and the speed menu was just opened and closed with the mouse
+        when: Space is pressed
+        then: the episode pauses, and the speed menu stays closed
+      - id: after-the-volume
+        given: an episode plays, and the volume slider was just moved
+        when: Space is pressed
+        then: the episode pauses; pressed again, it plays
+      - id: typing
+        given: an episode plays, and a title is being typed into search
+        when: Space is pressed
+        then: a space is typed into search, and the episode keeps playing
   - id: connect
     description: "Another device joins without anyone typing an address: the page shows the address it is reached at on the home network, and the same address as a QR code for a phone to scan; a TV, which has no camera, is given the address."
     scenarios:
@@ -921,7 +936,7 @@ tests:
       - behaviour#uploads
       - behaviour#library-only
   - id: browser
-    description: "runs image as tests#container does and opens its page in headless Chromium, from a container of its own, as two devices: playback moved from one to the other goes on from the same moment as loud and as fast, and the first goes back to home; a device that sent its video away keeps acting on it and can bring it back; a device never touched leaves a video sent to it paused, and plays it with sound once touched; full screen pressed on home stays as videos come, with the full screen button on every device, and shows the clock on home and not over the video; subtitles are drawn above the bar while it shows over a full-screen video and grow with Subtitle size set on the other device; Continue watching on one device follows an episode finished on the other; an episode copied into the series while its first plays appears in the playlist, the video playing on; files chosen on the page upload into the library; a browser preferring Russian shows the page in Russian until a language is chosen, and Russian chosen in settings on one device turns the other's page Russian, a refusal from the server included; and the speed test, started on one device, ends with both speeds and, on the test library over the computer's own network, says the network is fast enough for any video"
+    description: "runs image as tests#container does and opens its page in headless Chromium, from a container of its own, as two devices: playback moved from one to the other goes on from the same moment as loud and as fast, and the first goes back to home; a device that sent its video away keeps acting on it and can bring it back; a device never touched leaves a video sent to it paused, and plays it with sound once touched; full screen pressed on home stays as videos come, with the full screen button on every device, and shows the clock on home and not over the video; subtitles are drawn above the bar while it shows over a full-screen video and grow with Subtitle size set on the other device; Continue watching on one device follows an episode finished on the other; an episode copied into the series while its first plays appears in the playlist, the video playing on; files chosen on the page upload into the library; Space pauses and plays the episode with the focus on a bar's button or on the volume slider, pressing neither, and is typed in search; a browser preferring Russian shows the page in Russian until a language is chosen, and Russian chosen in settings on one device turns the other's page Russian, a refusal from the server included; and the speed test, started on one device, ends with both speeds and, on the test library over the computer's own network, says the network is fast enough for any video"
     command: python -m unittest tests.test_browser
     verifies:
       - behaviour#devices
@@ -931,3 +946,4 @@ tests:
       - behaviour#uploads
       - behaviour#languages
       - behaviour#speed-test
+      - behaviour#space-anywhere
