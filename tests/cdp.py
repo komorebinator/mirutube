@@ -233,6 +233,10 @@ class Page:
                   windowsVirtualKeyCode=32, text=" ")
         self.send("Input.dispatchKeyEvent", type="keyUp", key=" ", code="Space", windowsVirtualKeyCode=32)
 
+    def type(self, text):
+        """`text` typed into whatever has the focus, as a keyboard would."""
+        self.send("Input.insertText", text=text)
+
     def pixel(self, x, y):
         """The colour, (r, g, b), the page shows at (x, y) in CSS pixels, read
         from a screenshot of that one pixel."""

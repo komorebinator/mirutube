@@ -6,8 +6,11 @@ subtitles above the bar and their size, an ASS track drawn as typeset — its
 dialogue sized and lifted like any subtitles — and shown as plain subtitles
 where it cannot be drawn or not in time, Continue watching following another
 device, the playlist growing while a video plays, an upload from the page,
-Space wherever the focus is, the speed test, the household's language,
-and the version settings say.
+search while watching, sound and subtitles following to the next episode,
+the details of how a video plays, tracks chosen from another device, the
+full-screen bar hiding and staying, the quiet move to HTTPS and Install
+over plain HTTP, Space wherever the focus is, the speed test, the
+household's language, and the version settings say.
 
 Needs Podman; skipped where there is none."""
 
@@ -44,6 +47,12 @@ def I(path):
 
 # the library folder is `media`, so `Show` is a series of its own (library#scan)
 EP = [I("media/Show/Show - %02d.mp4" % n) for n in (1, 2, 3)]
+SECOND_LINE = "The second episode speaks"
+DUB = "STEPonee"
+OLD = I("media/Old.avi")
+# a name for the computer that is not the browser's own: a page opened at it
+# is not a secure context, as on any other device of the home network
+HOME_NAME = "mirutube.home"
 # a video of its own with an ASS track typeset over a grey picture
 # (behaviour#typeset-subtitles)
 TYPESET = I("media/Typeset.mkv")
@@ -95,8 +104,19 @@ class Page(unittest.TestCase):
                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50",
                    "-c:a", "aac", "-shortest", "-movflags", "+faststart",
                    os.path.join(cls.show, "Show - %02d.mp4" % n))
-        with open(os.path.join(cls.show, "Show - 01.srt"), "w", encoding="utf-8") as f:
-            f.write("1\n00:00:00,000 --> 00:00:%02d,000\nHello from MiruTube\n" % (EPISODE_SECONDS - 1))
+        for n, line in ((1, "Hello from MiruTube"), (2, SECOND_LINE)):
+            with open(os.path.join(cls.show, "Show - %02d.srt" % n), "w", encoding="utf-8") as f:
+                f.write("1\n00:00:00,000 --> 00:00:%02d,000\n%s\n" % (EPISODE_SECONDS - 1, line))
+        # a dub of the first two episodes, as files beside the series
+        # (behaviour#audio-tracks#scenarios#external-dub)
+        dubs = os.path.join(cls.show, "[Audio]", DUB)
+        os.makedirs(dubs)
+        for n in (1, 2):
+            ffmpeg("-f", "lavfi", "-i", "sine=frequency=880:duration=%d" % EPISODE_SECONDS, "-c:a", "aac",
+                   os.path.join(dubs, "Show - %02d.%s.mka" % (n, DUB)))
+        # MPEG-4 Part 2, which no browser decodes: converted as it plays
+        ffmpeg("-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=3", "-c:v", "mpeg4",
+               os.path.join(os.path.dirname(cls.show), "Old.avi"))
         # DejaVu Sans Mono, which nothing but the video brings to JASSUB
         mono = os.path.join(cls.tmp, "DejaVuSansMono.ttf")
         res = subprocess.run(["podman", "run", "--rm", "--entrypoint", "cat", CHROMIUM, MONO_PATH],
@@ -133,7 +153,8 @@ class Page(unittest.TestCase):
             devtools = free_port()
             podman("run", "-d", "--rm", "--name", cls.names[1], "--network", "host",
                    "--security-opt", "label=disable", "-v", cls.tmp + ":" + cls.tmp + ":ro",
-                   CHROMIUM, "--remote-debugging-port=%d" % devtools, "about:blank")
+                   CHROMIUM, "--remote-debugging-port=%d" % devtools,
+                   "--host-resolver-rules=MAP %s 127.0.0.1" % HOME_NAME, "about:blank")
             cls.browser = Browser(devtools)
         except Exception:
             cls.tearDownClass()
@@ -676,3 +697,172 @@ class Page(unittest.TestCase):
         later.wait("document.getElementById('version').textContent === 'MiruTube 1.3.0 и 3 изменения после неё · 07a83e6'",
                    message="settings in Russian do not say how far past its version the image is")
 
+    def test_search_while_watching(self):
+        # behaviour#uninterrupted#scenarios#search-while-watching
+        tv = self.device("TV search")
+        self.play_here(tv, EP[0])
+        tv.click("#search")
+        tv.type("Typ")
+        tv.wait("!document.getElementById('search-results').hidden && "
+                "[...document.querySelectorAll('#search-results .result-title')]"
+                ".some((x) => x.textContent === 'Typeset')", message="the matches did not drop down under the box")
+        time.sleep(1.5)
+        self.assertEqual(tv.eval("location.pathname"), "/watch/" + EP[0])
+        self.assertFalse(self.player(tv, "paused"), "searching stopped the video")
+        self.assertFalse(self.player(tv, "muted"), "searching silenced the video")
+        tv.click("#search-results a")
+        tv.wait("location.pathname === '/watch/%s'" % TYPESET, message="the match chosen did not open")
+
+    def choose(self, page, menu, label):
+        """Chooses `label` in the bar's `menu` — subs, audio — on `page`."""
+        page.click("#%s-button" % menu)
+        page.wait("""(() => { const b = [...document.querySelectorAll('#%s-list button')]
+            .find((x) => x.querySelector('.label').textContent === %s);
+            if (b) b.id = 'pick-' + %s; return !!b; })()""" % (menu, json.dumps(label), json.dumps(menu)),
+                  message="%s is not in the %s menu" % (label, menu))
+        page.click("#pick-" + menu)
+        page.eval("document.getElementById('pick-%s').removeAttribute('id')" % menu)
+
+    def wait_checked(self, page, menu, label, message):
+        """Opens the bar's `menu` and waits until `label` is checked in it,
+        then closes it."""
+        page.click("#%s-button" % menu)
+        page.wait("(document.querySelector('#%s-list button[aria-checked=true] .label') || {}).textContent === %s"
+                  % (menu, json.dumps(label)), message=message)
+        page.click("#%s-button" % menu)
+
+    def test_tracks_follow_to_the_next_episode(self):
+        # behaviour#audio-tracks#scenarios#external-dub and #next-episode,
+        # behaviour#subtitles-follow#scenarios#next-episode
+        playlist = self.catalogue()["videos"][EP[0]]["playlist"]
+        for kind in ("audio", "subtitle"):
+            self.addCleanup(self.post, "/api/%s-choice" % kind, {"playlist": playlist, "label": None, "language": None})
+        tv = self.device("TV follow")
+        self.play_here(tv, EP[0])
+        tv.click("#audio-button")
+        tv.wait("document.querySelectorAll('#audio-list button').length === 2",
+                message="the audio menu does not offer the file's own track and the dub")
+        tv.click("#audio-button")
+        before = self.player(tv, "currentTime")
+        self.choose(tv, "audio", DUB)
+        tv.wait("!document.getElementById('player').paused && document.getElementById('player').currentTime > %f"
+                % (before + 0.5), message="the dub chosen did not go on playing")
+        self.assertLess(self.player(tv, "currentTime"), before + 10, "the dub did not go on from the same moment")
+        self.wait_checked(tv, "audio", DUB, "the dub is not the one checked")
+        self.choose(tv, "subs", self.catalogue()["videos"][EP[0]]["subtitles"][0]["label"])
+        tv.wait("document.getElementById('subtitles-bottom').textContent.includes('Hello from MiruTube')",
+                message="the subtitles chosen were not drawn")
+        # to the end, and on after the countdown
+        tv.eval("document.getElementById('player').currentTime = %d" % (EPISODE_SECONDS - 2))
+        tv.wait("location.pathname === '/watch/%s' && !document.getElementById('player').paused" % EP[1],
+                timeout=30, message="the next episode did not start after the countdown")
+        tv.wait("document.getElementById('subtitles-bottom').textContent.includes(%s)" % json.dumps(SECOND_LINE),
+                message="the next episode did not start with the subtitles chosen on the first")
+        self.wait_checked(tv, "audio", DUB, "the next episode did not start with the dub chosen on the first")
+
+    def catalogue(self):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        try:
+            conn.request("GET", "/api/catalogue")
+            return json.loads(conn.getresponse().read())
+        finally:
+            conn.close()
+
+    def details(self, page):
+        """The details under the video, {label: text}."""
+        return page.eval("""Object.fromEntries([...document.querySelectorAll('#media-details dt')]
+            .map((dt) => [dt.textContent, dt.nextElementSibling.textContent]))""")
+
+    def test_details_say_how_a_video_plays(self):
+        # behaviour#what-plays#scenarios#converted, and a video played as it is
+        laptop = self.device("Laptop details")
+        laptop.goto(self.base + "/watch/" + EP[0])
+        laptop.wait("!!document.querySelector('#media-details dt')", message="no details under the video")
+        shown = self.details(laptop)
+        self.assertIn("320×180", shown["Video"])
+        self.assertIn("H.264", shown["Video"])
+        self.assertIn("AAC", shown["Sound"])
+        self.assertEqual(shown["Plays"], "played as it is")
+        laptop.goto(self.base + "/watch/" + OLD)
+        laptop.wait("(document.querySelectorAll('#media-details dt').length > 0) && "
+                    "location.pathname === '/watch/%s'" % OLD)
+        laptop.wait("""(() => { const d = [...document.querySelectorAll('#media-details dt')]
+            .find((x) => x.textContent === 'Plays'); return !!d && d.nextElementSibling.textContent
+            .startsWith('converted as it plays — '); })()""",
+                    message="the details do not say the video is converted, and by which encoder")
+        self.assertIn("160×90", self.details(laptop)["Video"])
+
+    def test_tracks_chosen_on_another_device(self):
+        # behaviour#devices#scenarios#remote-tracks
+        playlist = self.catalogue()["videos"][EP[0]]["playlist"]
+        self.addCleanup(self.post, "/api/subtitle-choice", {"playlist": playlist, "label": None, "language": None})
+        tv, phone = self.device("TV tracks"), self.device("Phone tracks")
+        self.play_here(tv, EP[0], at_least=2.0)
+        phone.wait("document.getElementById('np-where').textContent.includes('TV tracks')",
+                   message="the phone's bar does not act on the TV")
+        before = self.player(tv, "currentTime")
+        self.choose(phone, "subs", self.catalogue()["videos"][EP[0]]["subtitles"][0]["label"])
+        phone.eval("""(() => { const v = document.getElementById('np-volume'); v.value = '0.3';
+            v.dispatchEvent(new Event('input')); v.dispatchEvent(new Event('change')); })()""")
+        tv.wait("document.getElementById('subtitles-bottom').textContent.includes('Hello from MiruTube')",
+                message="the subtitles chosen on the phone did not show on the TV")
+        tv.wait("Math.abs(document.getElementById('player').volume - 0.3) < 0.01",
+                message="the volume lowered on the phone did not reach the TV")
+        self.assertFalse(self.player(tv, "paused"))
+        now = self.player(tv, "currentTime")
+        self.assertTrue(before <= now < before + 10, "the TV did not go on from the same moment: %s, %s" % (before, now))
+
+    def test_full_screen_video_and_its_bar(self):
+        # behaviour#full-screen#scenarios#video and #paused
+        laptop = self.device("Laptop full")
+        laptop.goto(self.base + "/watch/" + EP[2])
+        laptop.click("#fullscreen-button")
+        laptop.click("#np-toggle")
+        laptop.wait("!document.getElementById('player').paused && document.body.classList.contains('video-full')",
+                    message="the episode did not fill the screen")
+        # the pointer left over the bar, and the mouse alone
+        x, y = laptop.center("#np-toggle")
+        laptop.mouse(x, y)
+        laptop.wait("document.body.classList.contains('bar-hidden')", timeout=10,
+                    message="the bar did not hide with the pointer left over it")
+        laptop.mouse(640, 300)
+        laptop.wait("!document.body.classList.contains('bar-hidden')", timeout=3,
+                    message="the bar did not come back when the mouse moved")
+        laptop.space()
+        laptop.wait("document.getElementById('player').paused")
+        time.sleep(7)
+        self.assertFalse(laptop.eval("document.body.classList.contains('bar-hidden')"),
+                         "the bar hid while the episode stood paused")
+        laptop.space()
+        laptop.wait("document.body.classList.contains('bar-hidden')", timeout=10,
+                    message="the bar did not hide once the episode played again")
+
+    def home_device(self, trusts):
+        """A device that opens MiruTube by the computer's name over plain
+        HTTP, as a QR code does; `trusts` MiruTube's certificate or not."""
+        page = self.browser.new_device()
+        self.addCleanup(page.close)
+        if trusts:
+            page.send("Security.setIgnoreCertificateErrors", ignore=True)
+        page.goto("http://%s:%d/" % (HOME_NAME, self.port))
+        return page
+
+    def test_https_quietly_where_the_certificate_is_trusted(self):
+        # behaviour#secure-at-home#scenarios#trusted and #not-yet,
+        # behaviour#installable#scenarios#needs-certificate
+        laptop = self.home_device(trusts=False)
+        laptop.wait("!!document.getElementById('library-heading').textContent")
+        time.sleep(4)  # longer than the probe may take
+        self.assertEqual(laptop.eval("location.protocol"), "http:", "a device not trusting it was sent to HTTPS")
+        self.assertEqual(laptop.eval("[...document.querySelectorAll('.overlay:not([hidden])')].length"), 0,
+                         "something was shown about HTTPS unasked")
+        laptop.click("#install-button")
+        laptop.wait("!document.getElementById('install-card').hidden && !document.getElementById('install-https').hidden",
+                    message="Install did not say HTTPS comes first")
+        self.assertTrue(laptop.eval("document.getElementById('certificate-steps').textContent.includes('Linux')"),
+                        "the certificate's steps are not this laptop's system's")
+        self.assertIn("Once MiruTube is open over HTTPS", laptop.eval("document.getElementById('install-steps').textContent"))
+        phone = self.home_device(trusts=True)
+        phone.wait("location.protocol === 'https:' && location.host === %s" % json.dumps("%s:%d" % (HOME_NAME, self.port)),
+                   message="a device trusting the certificate stayed on plain HTTP")
+        phone.wait("!!document.getElementById('library-heading').textContent")
