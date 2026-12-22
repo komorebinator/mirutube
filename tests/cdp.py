@@ -2,7 +2,7 @@
 tests#browser: a WebSocket of its own (RFC 6455, the client's half), pages in
 browser contexts of their own — each a device with its own storage — and
 what the tests do with a page: evaluate script, wait for it to be true, click
-as a user does, and choose files."""
+as a user does, choose files, and read a pixel of what it shows."""
 
 import base64
 import http.client
@@ -13,6 +13,7 @@ import socket
 import struct
 import threading
 import time
+import zlib
 from urllib.parse import urlsplit
 
 
@@ -232,6 +233,18 @@ class Page:
                   windowsVirtualKeyCode=32, text=" ")
         self.send("Input.dispatchKeyEvent", type="keyUp", key=" ", code="Space", windowsVirtualKeyCode=32)
 
+    def pixel(self, x, y):
+        """The colour, (r, g, b), the page shows at (x, y) in CSS pixels, read
+        from a screenshot of that one pixel."""
+        return self.column(x, y, 1)[0]
+
+    def column(self, x, y, height):
+        """The colours, (r, g, b) from the top down, the page shows in the
+        column of CSS pixels at `x` from `y` down `height` pixels."""
+        shot = self.send("Page.captureScreenshot", format="png",
+                         clip={"x": x, "y": y, "width": 1, "height": max(1, int(height)), "scale": 1})
+        return [row[0] for row in png_rows(base64.b64decode(shot["data"]))]
+
     def set_files(self, selector, paths):
         """Chooses files in a file input, as its picker does."""
         root = self.send("DOM.getDocument")["root"]["nodeId"]
@@ -249,3 +262,47 @@ class Page:
             except Exception:
                 pass  # the browser is going away with the test anyway
             self.context = None
+
+
+def png_rows(data):
+    """The pixels of an 8-bit RGB or RGBA PNG, as rows of (r, g, b): enough for
+    the screenshots Page.column takes."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    at, idat = 8, b""
+    width = height = depth = colour = interlace = None
+    while at < len(data):
+        length = struct.unpack(">I", data[at:at + 4])[0]
+        kind, body = data[at + 4:at + 8], data[at + 8:at + 8 + length]
+        if kind == b"IHDR":
+            width, height = struct.unpack(">II", body[:8])
+            depth, colour, interlace = body[8], body[9], body[12]
+        elif kind == b"IDAT":
+            idat += body
+        at += 12 + length
+    if depth != 8 or colour not in (2, 6) or interlace:
+        raise ValueError("a PNG of another kind than 8-bit RGB or RGBA, not interlaced")
+    bpp = 3 if colour == 2 else 4
+    stride = width * bpp
+    raw = zlib.decompress(idat)
+    rows, prior = [], bytearray(stride)
+    for r in range(height):
+        kind = raw[r * (stride + 1)]
+        line = bytearray(raw[r * (stride + 1) + 1:(r + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - bpp] if i >= bpp else 0
+            b = prior[i]
+            c = prior[i - bpp] if i >= bpp else 0
+            if kind == 1:
+                line[i] = (line[i] + a) & 0xFF
+            elif kind == 2:
+                line[i] = (line[i] + b) & 0xFF
+            elif kind == 3:
+                line[i] = (line[i] + (a + b) // 2) & 0xFF
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 0xFF
+        rows.append([tuple(line[k:k + 3]) for k in range(0, stride, bpp)])
+        prior = line
+    return rows

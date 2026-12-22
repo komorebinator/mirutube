@@ -39,7 +39,15 @@ function showTrack(video, track) {
     src: idUrl("/subtitle/", video.id) + "?track=" + encodeURIComponent(track.id),
   });
   player.append(node);
-  showSubtitleTrack(node);
+  // an ASS track is drawn as it is, with the fonts the video carries
+  // (behaviour#typeset-subtitles); its WebVTT stays for where it cannot be
+  const ass = track.format === "ass" ? {
+    video: video.id,
+    url: idUrl("/subtitle/", video.id) + "?track=" + encodeURIComponent(track.id) + "&format=ass",
+    fonts: Array.from({ length: video.fonts || 0 }, (_, n) => idUrl("/font/", video.id) + "?n=" + n),
+    offset: mediaOffset,
+  } : null;
+  showSubtitleTrack(node, ass);
 }
 
 // The track a video starts with: subtitles switched on stay on for the next

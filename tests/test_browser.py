@@ -2,7 +2,9 @@
 it, and its page used in headless Chromium — from tests/browser, a container
 of its own — as devices, each a browser context of its own: moving playback
 and what comes with it, a device never touched, full screen and its clock,
-subtitles above the bar and their size, Continue watching following another
+subtitles above the bar and their size, an ASS track drawn as typeset — its
+dialogue sized and lifted like any subtitles — and shown as plain subtitles
+where it cannot be drawn or not in time, Continue watching following another
 device, the playlist growing while a video plays, an upload from the page,
 Space wherever the focus is, the speed test, and the household's language.
 
@@ -20,7 +22,7 @@ import uuid
 from mirutube.library import short_ids
 from tests.cdp import Browser
 from tests.image import ROOT, have_podman, podman, run_mirutube
-from tests.test_media import ffmpeg
+from tests.test_media import PLATE, TYPESET_DRAWING, TYPESET_LINE, ffmpeg, make_typeset
 
 CHROMIUM = "localhost/mirutube-chromium:test"
 EPISODE_SECONDS = 40
@@ -39,6 +41,21 @@ def I(path):
 
 # the library folder is `media`, so `Show` is a series of its own (library#scan)
 EP = [I("media/Show/Show - %02d.mp4" % n) for n in (1, 2, 3)]
+# a video of its own with an ASS track typeset over a grey picture
+# (behaviour#typeset-subtitles)
+TYPESET = I("media/Typeset.mkv")
+# what a browser without requestVideoFrameCallback is, for the page: one
+# JASSUB cannot run in, as an old TV's
+OLD_BROWSER = "delete HTMLVideoElement.prototype.requestVideoFrameCallback;"
+# what a weak device is, for the page: every answer of JASSUB's worker comes
+# 150 ms late, so it is still busy when most frames come
+SLOW_DEVICE = """(() => {
+  const add = Worker.prototype.addEventListener;
+  Worker.prototype.addEventListener = function (type, listener, options) {
+    if (type !== "message") return add.call(this, type, listener, options);
+    return add.call(this, type, (e) => setTimeout(() => listener.call(this, e), 150), options);
+  };
+})();"""
 
 
 @unittest.skipUnless(have_podman(), "no Podman to run the image and the browser with")
@@ -59,6 +76,8 @@ class Page(unittest.TestCase):
                    os.path.join(cls.show, "Show - %02d.mp4" % n))
         with open(os.path.join(cls.show, "Show - 01.srt"), "w", encoding="utf-8") as f:
             f.write("1\n00:00:00,000 --> 00:00:%02d,000\nHello from MiruTube\n" % (EPISODE_SECONDS - 1))
+        make_typeset(os.path.dirname(cls.show), "Typeset", EPISODE_SECONDS, size="640x360",
+                     picture="color=c=gray")
         cls.upload = os.path.join(cls.tmp, "to-upload")
         os.makedirs(cls.upload)
         ffmpeg("-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=3", "-c:v", "libx264",
@@ -102,10 +121,13 @@ class Page(unittest.TestCase):
 
     # ------------------------------------------------------------ devices
 
-    def device(self, name, languages=None):
+    def device(self, name, languages=None, script=None):
         """A device of its own, named `name`, at home and never touched;
-        with `languages`, a browser preferring them, `ru-RU,ru`."""
+        with `languages`, a browser preferring them, `ru-RU,ru`; with
+        `script`, one run in every document before the page's own."""
         page = self.browser.new_device()
+        if script:
+            page.send("Page.addScriptToEvaluateOnNewDocument", source=script)
         if languages:
             ua = page.eval("navigator.userAgent")
             page.send("Emulation.setUserAgentOverride", userAgent=ua, acceptLanguage=languages)
@@ -240,6 +262,182 @@ class Page(unittest.TestCase):
         before = tv.eval(size)
         self.assertEqual(self.post("/api/settings/shared", {"subtitle_size": 150})[0], 200)
         tv.wait("%s > %f" % (size, before * 1.4), message="the Subtitle size set elsewhere did not reach the TV")
+
+    def choose_subtitles(self, page, label):
+        page.click("#subs-button")
+        page.wait("""(() => { const b = [...document.querySelectorAll('#subs-list button')]
+            .find((x) => x.querySelector('.label').textContent === %s);
+            if (b) b.id = 'pick-subs'; return !!b; })()""" % json.dumps(label),
+                  message="no subtitle track %s in the menu" % label)
+        page.click("#pick-subs")
+        page.eval("document.getElementById('pick-subs').removeAttribute('id')")
+
+    def picture_point(self, page, fx, fy):
+        """The point at (fx, fy) parts of the picture's width and height, in the
+        page's CSS pixels."""
+        return page.eval("""(() => { const v = document.getElementById('player');
+            const r = v.getBoundingClientRect(), s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+            const w = v.videoWidth * s, h = v.videoHeight * s;
+            return [r.left + (r.width - w) / 2 + %f * w, r.top + (r.height - h) / 2 + %f * h]; })()""" % (fx, fy))
+
+    def test_ass_track_is_drawn_as_typeset(self):
+        # behaviour#typeset-subtitles#scenarios#signs-in-place
+        tv = self.device("TV typeset")
+        tv.click("#library-heading")  # someone touched the TV
+        self.play_here(tv, TYPESET)
+        # chosen while paused, when the player shows no new frame to draw on
+        tv.click("#np-toggle")
+        tv.wait("document.getElementById('player').paused")
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("!!document.querySelector('.subtitle-canvas')", message="JASSUB put no canvas over the video")
+        left, top, right, bottom = PLATE
+        inside = self.picture_point(tv, left + (right - left) * 0.2, top + (bottom - top) * 0.2)
+        outside = self.picture_point(tv, 0.8, 0.3)
+        red = lambda c: c[0] > 200 and c[1] < 60 and c[2] < 60
+        deadline = time.monotonic() + 20
+        while not red(tv.pixel(*inside)):
+            self.assertLess(time.monotonic(), deadline,
+                            "the plate is not drawn where the track places it: %r" % (tv.pixel(*inside),))
+            time.sleep(0.3)
+        self.assertFalse(red(tv.pixel(*outside)), "the plate is drawn beyond its place")
+        # the text layer draws nothing of it: the canvas does
+        self.assertEqual(tv.eval("document.getElementById('subtitle-layer').textContent.trim()"), "")
+
+    def dialogue(self, tv):
+        """Where the green box of the track's dialogue is drawn, (top, bottom)
+        in the page's CSS pixels, read down the middle of the picture; None
+        while it is not drawn."""
+        x, top = self.picture_point(tv, 0.5, 0.0)
+        _, bottom = self.picture_point(tv, 0.5, 1.0)
+        rows = [y for y, c in enumerate(tv.column(x, top, bottom - top))
+                if c[1] > 150 and c[0] < 100 and c[2] < 100]
+        return (top + rows[0], top + rows[-1]) if rows else None
+
+    def wait_dialogue(self, tv, test, message):
+        deadline = time.monotonic() + 5
+        while True:
+            box = self.dialogue(tv)
+            if box and test(box):
+                return box
+            self.assertLess(time.monotonic(), deadline, "%s: %r" % (message, box))
+            time.sleep(0.2)
+
+    def test_ass_dialogue_sized_and_lifted_like_any_subtitles(self):
+        # behaviour#typeset-subtitles#scenarios#dialogue-like-any
+        self.addCleanup(self.post, "/api/settings/shared", {"subtitle_size": 100})
+        tv = self.device("TV typeset full")
+        tv.goto(self.base + "/watch/" + TYPESET)
+        tv.click("#fullscreen-button")
+        tv.click("#np-toggle")
+        tv.wait("!document.getElementById('player').paused && document.body.classList.contains('video-full')")
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("!!document.querySelector('.subtitle-canvas')", message="JASSUB put no canvas over the video")
+        tv.wait("document.body.classList.contains('bar-hidden')", timeout=10, message="the bar never hid")
+        low = self.wait_dialogue(tv, lambda box: True, "the dialogue is not drawn")
+        red = lambda c: c[0] > 200 and c[1] < 60 and c[2] < 60
+        plate = [self.picture_point(tv, *at) for at in ((0.48, 0.48), (0.52, 0.25), (0.25, 0.52))]
+        def plate_as_it_was():
+            self.assertTrue(red(tv.pixel(*plate[0])), "the plate is gone from its place")
+            self.assertFalse(red(tv.pixel(*plate[1])) or red(tv.pixel(*plate[2])), "the plate grew")
+        plate_as_it_was()
+        # the bar comes up: the dialogue stands above it, the plate stays
+        tv.mouse(640, 300)
+        tv.wait("!document.body.classList.contains('bar-hidden')")
+        bar_top = tv.eval("document.getElementById('now-playing').getBoundingClientRect().top")
+        self.wait_dialogue(tv, lambda box: box[1] < bar_top, "the bar covers the dialogue")
+        plate_as_it_was()
+        # and goes down: so does the dialogue
+        tv.wait("document.body.classList.contains('bar-hidden')", timeout=10, message="the bar never hid")
+        self.wait_dialogue(tv, lambda box: abs(box[1] - low[1]) <= 2,
+                           "the dialogue did not come back down as the bar hid")
+        # Subtitle size 150% set elsewhere: the dialogue grows by half, the plate does not
+        self.assertEqual(self.post("/api/settings/shared", {"subtitle_size": 150})[0], 200)
+        height = low[1] - low[0]
+        self.wait_dialogue(tv, lambda box: box[1] - box[0] > height * 1.35,
+                           "the dialogue did not grow with Subtitle size")
+        plate_as_it_was()
+
+    def test_ass_track_on_a_device_too_slow_for_it(self):
+        # behaviour#typeset-subtitles#scenarios#too-slow
+        tv = self.device("TV slow", script=SLOW_DEVICE)
+        tv.click("#library-heading")
+        self.play_here(tv, TYPESET)
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("!!document.querySelector('.subtitle-canvas')", message="JASSUB never started")
+        tv.wait("!document.querySelector('.subtitle-canvas') && "
+                "document.getElementById('subtitles-bottom').textContent.includes(%s)" % json.dumps(TYPESET_LINE),
+                timeout=40, message="a device that cannot keep up kept drawing the ASS track")
+        self.assertFalse(self.player(tv, "paused"), "the video stopped")
+        self.assertNotIn(TYPESET_DRAWING[:7], tv.eval("document.getElementById('subtitle-layer').textContent"))
+        # for the rest of the video: chosen again, it stays plain
+        self.choose_subtitles(tv, "Off")
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("document.getElementById('subtitles-bottom').textContent.includes(%s)" % json.dumps(TYPESET_LINE))
+        time.sleep(1)
+        self.assertIsNone(tv.eval("document.querySelector('.subtitle-canvas')"))
+
+    def test_dialogue_set_apart_from_typesetting(self):
+        # ass.js, decisions#libass-in-page: what is dialogue and what is
+        # typesetting, as libass tells them
+        page = self.device("Parser")
+        script = "\n".join([
+            "[Script Info]", "PlayResX: 1920", "PlayResY: 1080", "",
+            "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+            "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+            "MarginL, MarginR, MarginV, Encoding",
+            "Style: Default,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,1,2,20,20,45,1",
+            "Style: Top,Arial,50,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,8,20,20,30,1",
+            "", "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello, world, with commas",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}At the top",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,The Top style",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,80,,A margin of its own",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,100)}A sign",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\move(0,0,10,10)}Moving",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\clip(0,0,5,5)}Clipped",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\p1}m 0 0 l 10 0 10 10{\\p0}",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,Banner;10,Scrolling",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(1,1)\\b1}Bold sign",
+            "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\b1}Bold line",
+        ])
+        result = page.eval("import('/static/js/ass.js').then((m) => m.separateDialogue(%s))" % json.dumps(script))
+        events = [l for l in result["content"].split("\n") if l.startswith("Dialogue:")]
+        style_of = {line.split(",", 9)[9]: line.split(",")[3] for line in events}
+        lifted, sized = "Default ‹MiruTube lift›", "Default ‹MiruTube›"
+        self.assertEqual(style_of["Hello, world, with commas"], lifted)
+        self.assertEqual(style_of["{\\b1}Bold line"], lifted)
+        self.assertEqual(style_of["{\\an8}At the top"], sized)
+        self.assertEqual(style_of["The Top style"], "Top ‹MiruTube›")
+        self.assertEqual(style_of["A margin of its own"], lifted + " 80")
+        self.assertIn(",0,0,0,,A margin of its own", result["content"])
+        for typeset in ("{\\pos(100,100)}A sign", "{\\move(0,0,10,10)}Moving", "{\\clip(0,0,5,5)}Clipped",
+                        "{\\p1}m 0 0 l 10 0 10 10{\\p0}", "{\\pos(1,1)\\b1}Bold sign"):
+            self.assertEqual(style_of[typeset], "Default", typeset)
+        self.assertIn("Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,Banner;10,Scrolling", events)
+        self.assertEqual(result["height"], 1080)
+        copies = {c["name"]: c for c in result["styles"]}
+        self.assertEqual(sorted(copies), sorted([lifted, sized, "Top ‹MiruTube›", lifted + " 80"]))
+        self.assertEqual((copies[lifted]["size"], copies[lifted]["outline"], copies[lifted]["shadow"],
+                          copies[lifted]["margin"], copies[lifted]["lift"]), (60, 3, 1, 45, True))
+        self.assertEqual((copies[lifted + " 80"]["margin"], copies["Top ‹MiruTube›"]["lift"]), (80, False))
+        # the copies are styles of the track, after the styles they copy
+        styles = [l for l in result["content"].split("\n") if l.startswith("Style:")]
+        self.assertEqual([l.split(",")[0] for l in styles],
+                         ["Style: Default", "Style: Top"] + ["Style: " + n for n in copies])
+
+    def test_ass_track_where_jassub_cannot_run(self):
+        # behaviour#typeset-subtitles#scenarios#no-drawing-as-text
+        tv = self.device("TV old", script=OLD_BROWSER)
+        tv.click("#library-heading")
+        self.play_here(tv, TYPESET)
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("document.getElementById('subtitles-bottom').textContent.includes(%s)" % json.dumps(TYPESET_LINE),
+                message="the ASS track is not shown as plain subtitles")
+        self.assertIsNone(tv.eval("document.querySelector('.subtitle-canvas')"))
+        shown = tv.eval("document.getElementById('subtitle-layer').textContent")
+        self.assertNotIn(TYPESET_DRAWING[:7], shown)
 
     def test_continue_watching_follows_another_device(self):
         # behaviour#resume#scenarios#live-row

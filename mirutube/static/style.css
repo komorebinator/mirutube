@@ -712,6 +712,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border: 0; bo
   position: absolute; z-index: 1; pointer-events: none; overflow: hidden;
   font-size: 18px; line-height: 1.25; color: #fff; text-align: center;
 }
+/* an ASS track drawn by JASSUB, which places and sizes the canvas over the
+   picture itself (decisions#libass-in-page) */
+.subtitle-canvas { position: absolute; z-index: 1; pointer-events: none; }
 .subtitles-top, .subtitles-bottom {
   position: absolute; left: 10%; right: 10%;
   display: flex; flex-direction: column; align-items: center; gap: 0.1em;

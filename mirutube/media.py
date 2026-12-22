@@ -45,11 +45,16 @@ IMAGE_SUBTITLE_NAMES = {
     "dvb_subtitle": "DVB",
     "xsub": "XSUB",
 }
+# subtitle codecs libass draws in the page as they are (decisions#libass-in-page)
+ASS_CODECS = {"ass", "ssa"}
+# what makes an attachment a font: its file's extension, else its MIME type
+FONT_EXTENSIONS = {".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2"}
+FONT_MIME = re.compile(r"font|truetype|opentype", re.I)
 
 
 # The fields of a cached probe result change with the code; an entry from an
 # older version is probed again.
-PROBE_VERSION = 4
+PROBE_VERSION = 5
 
 
 def set_cache_dir(path):
@@ -121,8 +126,8 @@ def _bit_depth(stream):
 
 
 def probe(path):
-    """Duration, codecs, and the audio and subtitle streams with their
-    languages and titles, of one file, from ffprobe.
+    """Duration, codecs, the audio and subtitle streams with their languages
+    and titles, and the fonts attached to it, of one file, from ffprobe.
 
     Returns a dict with `duration` (seconds or None), `start_time`,
     `container` (ffprobe's format name), `video_codec`, `video_stream` (its
@@ -130,7 +135,8 @@ def probe(path):
     the video and the audio being the first of each, cover art left out —
     `audio` (a list of {stream, codec, language, title, channels, layout},
     the first being the default sound track) and `subtitles` (a list of
-    {stream, codec, language, title, forced, image}); for watch#details also
+    {stream, codec, language, title, forced, image}); `fonts`, the font
+    attachments as {stream, filename}; for watch#details also
     `width`, `height`, `frame_rate` and `bit_depth` of the video; and `title`,
     the title stored in the file, or None. On failure `error` is set.
     """
@@ -164,7 +170,7 @@ def probe(path):
             "video_codec": None, "video_stream": None, "pix_fmt": None,
             "profile": None, "level": None, "width": None, "height": None,
             "frame_rate": None, "bit_depth": None,
-            "audio_codec": None, "audio_stream": None, "audio": [], "subtitles": []}
+            "audio_codec": None, "audio_stream": None, "audio": [], "subtitles": [], "fonts": []}
     try:
         info["duration"] = float(fmt["duration"])
     except (KeyError, TypeError, ValueError):
@@ -204,6 +210,10 @@ def probe(path):
                 "forced": bool(disposition.get("forced")),
                 "image": codec in IMAGE_SUBTITLE_NAMES or codec not in TEXT_SUBTITLE_CODECS,
             })
+        elif kind == "attachment":
+            filename = tags.get("filename") or ""
+            if os.path.splitext(filename)[1].lower() in FONT_EXTENSIONS or FONT_MIME.search(tags.get("mimetype") or ""):
+                info["fonts"].append({"stream": s.get("index"), "filename": filename})
     _write_atomic(cached, json.dumps(info).encode("utf-8"))
     return info
 
@@ -239,24 +249,104 @@ def decode_text(raw):
     return raw.decode("latin-1", "replace")
 
 
-def subtitles_vtt(path, stream=None):
+# An override tag switching drawing mode on (`\p1`, `\p4`) or off (`\p0`);
+# `\pos` and `\pbo` are other tags.
+_DRAWING_TAG = re.compile(r"\\p(\d+)")
+_OVERRIDE = re.compile(r"\{[^}]*\}")
+
+
+def _drawn_text(text):
+    r"""An ASS event's text without what it draws: the text written while `\p`
+    with a number above 0 is in force, up to `\p0` or the end, is a drawing's
+    commands (`m 0 0 l 100 0 ...`), not words. Override blocks are kept."""
+    out, drawing, at = [], False, 0
+    for block in _OVERRIDE.finditer(text):
+        if not drawing:
+            out.append(text[at:block.start()])
+        out.append(block.group(0))
+        for scale in _DRAWING_TAG.findall(block.group(0)):
+            drawing = int(scale) > 0
+        at = block.end()
+    if not drawing:
+        out.append(text[at:])
+    return "".join(out)
+
+
+def strip_drawings(ass):
+    """An ASS script with its drawings taken out of every event, and the events
+    left with no text dropped — ffmpeg removes override tags when it writes
+    WebVTT, but writes a drawing's commands out as text
+    (behaviour#typeset-subtitles#scenarios#no-drawing-as-text)."""
+    lines, fields = [], None
+    for line in ass.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            fields = None
+        key, sep, rest = line.partition(":")
+        key = key.strip().lower()
+        if sep and key == "format" and fields is None:
+            fields = [f.strip().lower() for f in rest.split(",")]
+        elif sep and key == "dialogue":
+            # the text is the last field and may itself hold commas
+            count = len(fields) if fields and fields[-1] == "text" else 10
+            parts = rest.split(",", count - 1)
+            if len(parts) == count:
+                text = _drawn_text(parts[-1])
+                visible = _OVERRIDE.sub("", text).replace("\\N", "").replace("\\n", "").replace("\\h", "")
+                if not visible.strip():
+                    continue
+                line = "%s:%s" % (line.partition(":")[0], ",".join(parts[:-1] + [text]))
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def _read_subtitle_file(path):
+    with open(path, "rb") as f:
+        return decode_text(f.read())
+
+
+def subtitles_ass(path, stream=None):
+    """An ASS or SSA track as it is, in UTF-8, for libass in the page
+    (decisions#libass-in-page): with `stream`, the embedded subtitle stream of
+    that index copied out of the video at `path`; without, the external file at
+    `path`, decoded as subtitles_vtt decodes one. Returns the text; raises
+    RuntimeError when it cannot be read."""
+    if stream is None:
+        return _read_subtitle_file(path)
+    cached = _cache_path(path, "ass", ".%d.ass" % int(stream))
+    if os.path.exists(cached):
+        with open(cached, encoding="utf-8") as f:
+            return f.read()
+    res = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", path,
+                "-map", "0:%d" % int(stream), "-c:s", "copy", "-f", "ass", "pipe:1"])
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.decode("utf-8", "replace").strip() or "ffmpeg failed")
+    text = res.stdout.decode("utf-8", "replace")
+    _write_atomic(cached, text.encode("utf-8"))
+    return text
+
+
+def subtitles_vtt(path, stream=None, ass=False):
     """One subtitle track converted to WebVTT, the only format a browser's
     player reads. With `stream`, the embedded subtitle stream of that index in
     the video at `path`; without, the external subtitle file at `path`, decoded
     as UTF-8, else as cp1251, else as latin-1 (behaviour#readable-subtitles).
+    An ASS or SSA track — `ass` for an embedded one, the extension for a file —
+    is read by subtitles_ass and its drawings dropped first (strip_drawings).
     Returns the WebVTT text; raises RuntimeError when it cannot be converted."""
-    cached = _cache_path(path, "vtt", ".%s.vtt" % ("x" if stream is None else stream))
+    cached = _cache_path(path, "vtt", ".%s.v2.vtt" % ("x" if stream is None else stream))
     if os.path.exists(cached):
         with open(cached, encoding="utf-8") as f:
             return f.read()
-    if stream is not None:
-        args = ["ffmpeg", "-v", "error", "-nostdin", "-i", path,
-                "-map", "0:%d" % int(stream), "-c:s", "webvtt", "-f", "webvtt", "pipe:1"]
-        res = _run(args)
+    ext = os.path.splitext(path)[1].lower() if stream is None else ""
+    if stream is not None and not ass:
+        res = _run(["ffmpeg", "-v", "error", "-nostdin", "-i", path,
+                    "-map", "0:%d" % int(stream), "-c:s", "webvtt", "-f", "webvtt", "pipe:1"])
     else:
-        with open(path, "rb") as f:
-            text = decode_text(f.read())
-        ext = os.path.splitext(path)[1].lower()
+        if ass or ext in (".ass", ".ssa"):
+            text, ext = strip_drawings(subtitles_ass(path, stream)), ".ass"
+        else:
+            text = _read_subtitle_file(path)
         if ext == ".vtt":
             vtt = text if text.lstrip().startswith("WEBVTT") else "WEBVTT\n\n" + text
             _write_atomic(cached, vtt.encode("utf-8"))
@@ -275,6 +365,30 @@ def subtitles_vtt(path, stream=None):
     vtt = res.stdout.decode("utf-8", "replace")
     _write_atomic(cached, vtt.encode("utf-8"))
     return vtt
+
+
+def font(path, stream):
+    """One font the video at `path` carries as an attachment — the stream of
+    that index, one probe lists under `fonts` — as its bytes, dumped by
+    ffmpeg. Raises RuntimeError when it cannot be."""
+    cached = _cache_path(path, "font", ".%d.font" % int(stream))
+    if not os.path.exists(cached):
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(cached), prefix=".tmp-")
+        os.close(fd)
+        try:
+            # ffmpeg dumps attachments as it opens the input; the null output
+            # only gives it something to do, and stops at once
+            res = _run(["ffmpeg", "-v", "error", "-nostdin", "-y",
+                        "-dump_attachment:%d" % int(stream), tmp, "-i", path,
+                        "-t", "0", "-f", "null", "-"])
+            if res.returncode != 0 or not os.path.getsize(tmp):
+                raise RuntimeError(res.stderr.decode("utf-8", "replace").strip() or "no such attachment")
+            os.replace(tmp, cached)
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    with open(cached, "rb") as f:
+        return f.read()
 
 
 # ------------------------------------------------------------------ stream

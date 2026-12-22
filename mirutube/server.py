@@ -36,6 +36,10 @@ Routes:
                                       video when the track is not its default
   GET  /thumb/<video>                 a JPEG thumbnail
   GET  /subtitle/<video>?track=<id>   one subtitle track as WebVTT
+       ...&format=ass                 an ASS track as it is, for libass in the page
+  GET  /font/<video>?n=<n>            the nth of the video's fonts — those it carries,
+                                      then its series' fonts folders; the catalogue
+                                      gives how many as the video's `fonts`
   GET  /api/events?id=<device>&name=<name>
                                       the page's event stream (Server-Sent Events):
                                       `devices` {now, devices: [device...]} on every change,
@@ -147,6 +151,12 @@ SPEED_UPLOAD_LIMIT = 64 << 20
 VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm",
                ".mkv": "video/x-matroska", ".mov": "video/quicktime", ".ogv": "video/ogg",
                ".avi": "video/x-msvideo", ".ts": "video/mp2t", ".m2ts": "video/mp2t"}
+# Static files whose type matters to the browser, given here rather than read
+# from the system's table, which on Windows comes from the registry and may
+# call a module `text/plain`: a module, a worker or WebAssembly sent so is
+# refused (decisions#libass-in-page).
+STATIC_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm",
+                ".woff2": "font/woff2", ".css": "text/css", ".html": "text/html"}
 
 
 def parse_range(header, size):
@@ -599,7 +609,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/events" and not head:
                 return self.serve_events((query.get("id") or [""])[0],
                                          (query.get("name") or [""])[0])
-            for prefix in ("/video/", "/stream/", "/thumb/", "/subtitle/"):
+            for prefix in ("/video/", "/stream/", "/thumb/", "/subtitle/", "/font/"):
                 if path.startswith(prefix):
                     vid = self.named(unquote(path[len(prefix):]))
                     if vid is None:
@@ -611,7 +621,10 @@ class Handler(BaseHTTPRequestHandler):
                                                  (query.get("audio") or [None])[0])
                     if prefix == "/thumb/":
                         return self.serve_thumbnail(vid, head)
-                    return self.serve_subtitle(vid, (query.get("track") or [""])[0])
+                    if prefix == "/font/":
+                        return self.serve_font(vid, (query.get("n") or [""])[0])
+                    return self.serve_subtitle(vid, (query.get("track") or [""])[0],
+                                               (query.get("format") or ["vtt"])[0])
             self.fail(HTTPStatus.NOT_FOUND)
         except (BrokenPipeError, ConnectionResetError):
             self.close_connection = True
@@ -671,7 +684,8 @@ class Handler(BaseHTTPRequestHandler):
             inside = False
         if not inside or not os.path.isfile(full):
             return self.fail(HTTPStatus.NOT_FOUND)
-        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        ctype = STATIC_TYPES.get(os.path.splitext(full)[1].lower()) \
+            or mimetypes.guess_type(full)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype.endswith("javascript"):
             ctype += "; charset=utf-8"
         with open(full, "rb") as f:
@@ -684,8 +698,13 @@ class Handler(BaseHTTPRequestHandler):
         videos = {}
         for vid, v in cat["videos"].items():
             v = dict(v)
-            v["subtitles"] = [{k: t[k] for k in ("id", "kind", "label", "language", "signs", "available", "reason")}
+            # `format` and `fonts` are missing from a catalogue an older
+            # version saved, until the first scan replaces it
+            v["subtitles"] = [dict({k: t[k] for k in ("id", "kind", "label", "language", "signs", "available", "reason")},
+                                   format=t.get("format", "vtt"))
                               for t in v["subtitles"]]
+            v["fonts"] = v.get("fonts", 0)
+            v.pop("font_files", None)  # paths on this computer, which stay here
             v["audio"] = [{k: t[k] for k in ("id", "kind", "label", "language", "default")}
                           for t in v["audio"]]
             p = positions.get(vid)
@@ -1381,7 +1400,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes(HTTPStatus.OK, f.read(), "image/jpeg",
                             {"Cache-Control": "max-age=3600"}, head)
 
-    def serve_subtitle(self, relative, track_id):
+    def serve_subtitle(self, relative, track_id, fmt="vtt"):
+        """One subtitle track: as WebVTT, or with `fmt` `ass` a track the
+        catalogue marks `ass` as it is, for libass in the page
+        (decisions#libass-in-page)."""
         full = self.library_file(relative)
         if full is None:
             return
@@ -1391,17 +1413,50 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(HTTPStatus.NOT_FOUND, "no such subtitle track")
         if not track["available"]:
             return self.fail(HTTPStatus.NOT_FOUND, track["reason"])
+        ass = track.get("format") == "ass"
+        if fmt not in ("vtt", "ass") or (fmt == "ass" and not ass):
+            return self.fail(HTTPStatus.NOT_FOUND, "this track is not sent as %s" % fmt)
+        if track["kind"] == "embedded":
+            source, stream = full, track["stream"]
+        else:
+            source, stream = self.library_file(track["path"]), None
+            if source is None:
+                return
         try:
-            if track["kind"] == "embedded":
-                vtt = media.subtitles_vtt(full, stream=track["stream"])
+            if fmt == "ass":
+                text, ctype = media.subtitles_ass(source, stream), "text/x-ssa; charset=utf-8"
             else:
-                source = self.library_file(track["path"])
-                if source is None:
-                    return
-                vtt = media.subtitles_vtt(source)
+                text, ctype = media.subtitles_vtt(source, stream=stream, ass=ass), "text/vtt; charset=utf-8"
         except (RuntimeError, OSError) as e:
             return self.fail(HTTPStatus.INTERNAL_SERVER_ERROR, str(e))
-        self.send_bytes(HTTPStatus.OK, vtt.encode("utf-8"), "text/vtt; charset=utf-8")
+        self.send_bytes(HTTPStatus.OK, text.encode("utf-8"), ctype)
+
+    def serve_font(self, relative, number):
+        """The font at place `number` among a video's fonts: those it carries,
+        in the order media#probe lists them, then those of its series' fonts
+        folders (library#match_fonts). An ASS track of it is drawn with them."""
+        full = self.library_file(relative)
+        if full is None:
+            return
+        attached = media.probe(full).get("fonts") or []
+        files = (self.library.video(relative) or {}).get("font_files") or []
+        if not number.isdigit() or int(number) >= len(attached) + len(files):
+            return self.fail(HTTPStatus.NOT_FOUND, "no such font")
+        n = int(number)
+        try:
+            if n < len(attached):
+                name, data = attached[n]["filename"], media.font(full, attached[n]["stream"])
+            else:
+                source = self.library_file(files[n - len(attached)])
+                if source is None:
+                    return
+                with open(source, "rb") as f:
+                    name, data = source, f.read()
+        except (RuntimeError, OSError) as e:
+            return self.fail(HTTPStatus.INTERNAL_SERVER_ERROR, str(e))
+        ctype = STATIC_TYPES.get(os.path.splitext(name)[1].lower()) \
+            or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        self.send_bytes(HTTPStatus.OK, data, ctype, {"Cache-Control": "max-age=3600"})
 
 
 class MiruTubeServer(ThreadingHTTPServer):

@@ -36,6 +36,9 @@ SUBTITLE_FOLDERS = {"subs", "subtitles", "субтитры"}
 # `[Subtitle]`, `Signs`, `Надписи`.
 SUBTITLE_WORDS = {"sub", "subs", "subtitle", "subtitles", "субтитры", "сабы"}
 SIGNS_WORDS = {"sign", "signs", "надписи"}
+# Words a folder of fonts for a series' ASS subtitles is made of: `Fonts`,
+# `[Fonts]`, `Шрифты` (match_fonts).
+FONT_WORDS = {"font", "fonts", "шрифт", "шрифты"}
 # Words a folder named for sound tracks is made of: `[Audio]`, `RUS Sound`,
 # `Озвучка` — never a dub's own name.
 AUDIO_WORDS = {"audio", "audios", "sound", "sounds", "dub", "dubs", "voice", "voices",
@@ -286,6 +289,7 @@ def _embedded_tracks(probe_info):
         track = {"id": "e%d" % s["stream"], "kind": "embedded", "stream": s["stream"],
                  "label": label, "language": lang[0] if lang else s.get("language"),
                  "signs": _named_for_signs(s.get("title") or ""),
+                 "format": "ass" if s.get("codec") in media.ASS_CODECS else "vtt",
                  "available": not s.get("image"), "reason": None}
         if s.get("image"):
             kind = media.IMAGE_SUBTITLE_NAMES.get(s.get("codec"), s.get("codec") or "unknown")
@@ -484,7 +488,9 @@ def match_subtitles(top, videos, probes=None, skip=(), loose=False):
     nearest folder above it that holds videos — `Season 2/Subs` is season
     2's — narrowed to one group of videos when a folder on its way is named
     after it, as `[Subtitle]/OVA` is. Returns {video path: [track]}, a track
-    being {id, kind, label, language, signs, available, reason} plus `stream`
+    being {id, kind, label, language, signs, format, available, reason} —
+    `format` is `ass` for an ASS or SSA track, which the page draws with
+    libass (decisions#libass-in-page), else `vtt` — plus `stream`
     (embedded) or `path` (external, absolute). A file that matches no video
     is left out rather than shown with the wrong one."""
     probes = probes or {}
@@ -518,11 +524,44 @@ def match_subtitles(top, videos, probes=None, skip=(), loose=False):
         tracks[target["path"]].append({"id": "x%d" % counter, "kind": "external", "path": path,
                                        "label": label, "language": lang[0] if lang else None,
                                        "signs": "signs" in flags,
+                                       "format": "ass" if os.path.splitext(path)[1].lower() in (".ass", ".ssa")
+                                       else "vtt",
                                        "available": True, "reason": None})
         counter += 1
     for vtracks in tracks.values():
         _number_labels(vtracks)
     return tracks
+
+
+def match_fonts(top, videos, skip=(), loose=False):
+    """Finds the font files that come with one series' top folder for its ASS
+    subtitles to be drawn in (behaviour#typeset-subtitles): those of
+    media.FONT_EXTENSIONS in a folder under `top` named for fonts, at any
+    depth, and in the folders inside it. They belong to the videos of the
+    nearest folder above the fonts folder that holds videos, and to all of
+    `videos` when none above it does. The arguments are those of
+    match_subtitles. Returns {video path: [font path]}, absolute and in
+    natural order."""
+    video_folders = {}
+    for v in videos:
+        video_folders.setdefault(v["folder"], []).append(v)
+    found = {}
+    for path in _external_files(top, set(skip), media.FONT_EXTENSIONS, FONT_WORDS, only_named_folders=loose):
+        folder = os.path.dirname(path)
+        # the fonts folder: the outermost folder named for fonts on the way down
+        fonts_folder, d = None, folder
+        while _under(d, top) and d != top:
+            if _named_for(os.path.basename(d), FONT_WORDS):
+                fonts_folder = d
+            d = os.path.dirname(d)
+        if fonts_folder is None:
+            continue
+        owner = os.path.dirname(fonts_folder)
+        while owner not in video_folders and owner != top and _under(owner, top):
+            owner = os.path.dirname(owner)
+        for v in video_folders.get(owner) or videos:
+            found.setdefault(v["path"], []).append(path)
+    return found
 
 
 # ------------------------------------------------------------------ sound
@@ -802,6 +841,9 @@ def _scan_folder(root, name, probe, is_excluded, catalogue):
                 "bitrate": round(size * 8 / duration) if size and duration else None,
                 "playable": how != "unplayable", "reason": reason,
                 "subtitles": [], "audio": [],
+                # the fonts an ASS track of it is drawn with: those it carries,
+                # then those of its series' fonts folders (match_fonts)
+                "fonts": len(info.get("fonts") or []), "font_files": [],
             }
             ids.append(vid)
         return ids
@@ -885,6 +927,10 @@ def _scan_folder(root, name, probe, is_excluded, catalogue):
         videos = [dict(i, path=os.path.join(f, i["name"]), folder=f)
                   for f in members for i in folders[f]]
         skip = set(tops) - {top}
+        for path, fonts in match_fonts(top, videos, skip=skip, loose=top == root).items():
+            entry = catalogue["videos"][_rel(root, path)]
+            entry["font_files"] = [_rel(root, f) for f in fonts]
+            entry["fonts"] += len(fonts)
         for field, found in (
                 ("subtitles", match_subtitles(top, videos, probes, skip=skip, loose=top == root)),
                 ("audio", match_audio(top, videos, probes, skip=skip, loose=top == root, probe=probe))):

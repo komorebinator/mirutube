@@ -8,8 +8,10 @@ after a rescan made in the background and announced to every page, a library
 made again serves the catalogue the last one saved at once, the continue list has one entry per playlist at the video to
 go on with, two event streams see each other appear, a report from one reach
 the other, a command reach only the device it names, and a closed one leave
-the list, HTTPS and plain HTTP answer on one port, and the speed test sends and
-takes bytes without touching a file (behaviour#library-only, behaviour#speed-test,
+the list, HTTPS and plain HTTP answer on one port, an ASS track is sent as it
+is for libass and as WebVTT, with the fonts the video carries, and the speed
+test sends and takes bytes without touching a file (behaviour#library-only,
+behaviour#speed-test, behaviour#typeset-subtitles,
 behaviour#resume, behaviour#new-files, behaviour#library-at-once, behaviour#audio-tracks,
 behaviour#devices, behaviour#short-links, behaviour#secure-at-home)."""
 
@@ -39,7 +41,8 @@ from mirutube.server import (COMMANDS_KEPT, DEVICE_GRACE, Devices, ViewerSlots, 
                              is_local_request, read_config)
 from mirutube.store import Store
 from tests import fmp4
-from tests.test_media import beeps_source, ffmpeg, ffmpeg_processes, make_dub, make_h264_eac3
+from tests.test_media import (SRT, TYPESET_DRAWING, TYPESET_FONT, beeps_source, ffmpeg, ffmpeg_processes, make_dub,
+                              make_h264_eac3, make_typeset)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Paths within the library begin with the name of the library folder, `library`
@@ -54,6 +57,9 @@ DUB = "library/Dubbed.STEPonee.mka"  # and a dub beside it
 RECORDINGS = ["library/Recordings/rec %d.mp4" % n for n in (1, 2)]
 OLD = "library/Old.avi"  # MPEG-4 Part 2: converted, not copied
 SERIES = ["library/Series/Series - %02d.mp4" % n for n in range(1, 7)]  # behaviour#resume#scenarios#one-card
+TYPESET = "library/Typeset.mkv"  # an ASS track with a plate drawn under its sign, and its font
+FONT_FILE = b"\x00\x01\x00\x00 not much of a font"  # in library/Fonts, which only its bytes are read of
+
 
 
 def I(path):
@@ -99,6 +105,13 @@ class Server(unittest.TestCase):
                "-metadata:s:a:1", "handler_name=Dub [DEEP]", "-c:v", "libx264", "-preset", "ultrafast",
                "-g", "50", "-pix_fmt", "yuv420p", "-c:a", "aac", os.path.join(cls.tmp, DUBBED))
         make_dub(os.path.join(cls.tmp, DUB), 25)
+        make_typeset(cls.lib, "Typeset", 3)
+        # a fonts folder beside the videos that lie in the library folder
+        os.makedirs(os.path.join(cls.lib, "Fonts"))
+        with open(os.path.join(cls.lib, "Fonts", "Extra.ttf"), "wb") as f:
+            f.write(FONT_FILE)
+        with open(os.path.join(cls.lib, "Typeset.en.srt"), "w", encoding="utf-8") as f:
+            f.write(SRT)
         os.makedirs(os.path.join(cls.lib, "Series"))
         for episode in SERIES:
             shutil.copy(cls.video, os.path.join(cls.tmp, episode))
@@ -843,6 +856,56 @@ class Server(unittest.TestCase):
         self.assertEqual(self.get_json("/api/details?video=" + I(DUBBED))["delivery"]["kind"], "direct")
         self.assertEqual(self.request("GET", "/api/details?video=%s&audio=x9" % I(DUBBED))[0], 404)
         self.assertEqual(self.request("GET", "/api/details?video=library/None.mp4")[0], 404)
+
+    # ---------------------------------------------------------- subtitles
+
+    def test_ass_track_as_it_is_and_as_webvtt(self):
+        # server#serve_subtitle, decisions#libass-in-page
+        video = self.get_json("/api/catalogue")["videos"][I(TYPESET)]
+        ass = next(t for t in video["subtitles"] if t["kind"] == "embedded")
+        srt = next(t for t in video["subtitles"] if t["kind"] == "external")
+        self.assertEqual((ass["format"], srt["format"]), ("ass", "vtt"))
+        base = "/subtitle/%s?track=" % I(TYPESET)
+        status, headers, body = self.request("GET", base + ass["id"] + "&format=ass")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["Content-Type"].startswith("text/x-ssa"))
+        self.assertIn(TYPESET_DRAWING, body.decode("utf-8"))
+        status, headers, body = self.request("GET", base + ass["id"])
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["Content-Type"].startswith("text/vtt"))
+        self.assertNotIn("m 0 0 l", body.decode("utf-8"))
+        # a track that is not ASS has no ASS to send
+        self.assertEqual(self.request("GET", base + srt["id"])[0], 200)
+        self.assertEqual(self.request("GET", base + srt["id"] + "&format=ass")[0], 404)
+        self.assertEqual(self.request("GET", base + ass["id"] + "&format=srt")[0], 404)
+
+    def test_fonts_the_video_carries_and_its_fonts_folder(self):
+        # library#match_fonts: those it carries, then the fonts folder's
+        cat = self.get_json("/api/catalogue")
+        video = cat["videos"][I(TYPESET)]
+        self.assertEqual(video["fonts"], 2)
+        self.assertNotIn("font_files", video)  # their paths stay on the server
+        self.assertEqual(cat["videos"][I(EPISODE)]["fonts"], 0)
+        status, headers, body = self.request("GET", "/font/%s?n=0" % I(TYPESET))
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "font/woff2")
+        with open(TYPESET_FONT, "rb") as f:
+            self.assertEqual(body, f.read())
+        status, headers, body = self.request("GET", "/font/%s?n=1" % I(TYPESET))
+        self.assertEqual((status, body), (200, FONT_FILE))
+        self.assertEqual(headers["Content-Type"], "font/ttf")
+        for bad in ("2", "", "-1", "x"):
+            self.assertEqual(self.request("GET", "/font/%s?n=%s" % (I(TYPESET), bad))[0], 404, bad)
+        self.assertEqual(self.request("GET", "/font/%s?n=0" % I(EPISODE))[0], 404)
+
+    def test_jassub_is_served_as_the_browser_needs_it(self):
+        # a module, a worker and WebAssembly sent with another type are refused
+        for path, ctype in (("jassub.js", "text/javascript"), ("worker/worker.js", "text/javascript"),
+                            ("wasm/jassub-worker.wasm", "application/wasm"),
+                            ("wasm/jassub-worker-modern.wasm", "application/wasm")):
+            status, headers, _ = self.request("GET", "/static/vendor/jassub/" + path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(headers["Content-Type"].split(";")[0], ctype, path)
 
     # ------------------------------------------------------------ address
 

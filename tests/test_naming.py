@@ -1,6 +1,7 @@
 """Orders and matches a set of real-world folder layouts, each with the order
-and the subtitle and sound matches expected (behaviour#series-order,
-behaviour#subtitles-found, behaviour#audio-tracks), and the library made of
+and the subtitle, sound and font matches expected (behaviour#series-order,
+behaviour#subtitles-found, behaviour#audio-tracks,
+behaviour#typeset-subtitles), and the library made of
 several library folders with some paths removed. The files are empty:
 naming is all that is read, so probing is replaced by a stub."""
 
@@ -58,6 +59,7 @@ def without_prefix(cat, name):
         v = dict(v, id=strip(v["id"]), playlist=strip(v["playlist"]))
         for field in ("subtitles", "audio"):
             v[field] = [dict(t, path=strip(t["path"])) if "path" in t else t for t in v[field]]
+        v["font_files"] = [strip(f) for f in v.get("font_files", [])]
         videos[strip(vid)] = v
     return {"playlists": [dict(p, id=strip(p["id"]), videos=[strip(v) for v in p["videos"]])
                           for p in cat["playlists"]],
@@ -363,6 +365,45 @@ class ScanLayouts(unittest.TestCase):
         self.assertEqual(self.subtitles(cat, "Anime/B/Film.mkv"), ["English"])
         self.assertEqual(self.subtitles(cat, "Anime/A/A - 02.mkv"), [])
 
+
+    # ---------------------------------------------------------------- fonts
+
+    def fonts(self, cat, video):
+        v = cat["videos"][video]
+        self.assertEqual(v["fonts"], len(v["font_files"]))  # none carried: the files are empty
+        return v["font_files"]
+
+    def test_fonts_folder_of_a_series(self):
+        # behaviour#typeset-subtitles#scenarios#fonts-folder
+        cat = self.layout(["Show/Show - 01.mkv", "Show/Show - 02.mkv", "Show/Subs/Show - 01.ass",
+                           "Show/Fonts/b.OTF", "Show/Fonts/a.ttf", "Show/Fonts/readme.txt",
+                           "Show/Fonts/Bold/c.woff2"])
+        expected = ["Show/Fonts/a.ttf", "Show/Fonts/b.OTF", "Show/Fonts/Bold/c.woff2"]
+        self.assertEqual(self.fonts(cat, "Show/Show - 01.mkv"), expected)
+        self.assertEqual(self.fonts(cat, "Show/Show - 02.mkv"), expected)
+
+    def test_fonts_folders_as_releases_name_them(self):
+        cat = self.layout(["Show/Show - 01.mkv", "Show/Show - 02.mkv",
+                           "Show/[Fonts]/x.ttf", "Show/Subs/CafeSubs/Fonts/y.otf", "Show/Шрифты/z.ttc",
+                           "Show/Extras/not-a-font-folder.ttf"])
+        self.assertEqual(sorted(self.fonts(cat, "Show/Show - 02.mkv")),
+                         ["Show/Subs/CafeSubs/Fonts/y.otf", "Show/[Fonts]/x.ttf", "Show/Шрифты/z.ttc"])
+
+    def test_fonts_of_one_season_or_the_whole_series(self):
+        cat = self.layout(["Show/Season 1/Show - 01.mkv", "Show/Season 1/Show - 02.mkv",
+                           "Show/Season 2/Show - 01.mkv", "Show/Season 2/Show - 02.mkv",
+                           "Show/Season 1/Fonts/one.ttf", "Show/Fonts/all.ttf"])
+        self.assertEqual(sorted(self.fonts(cat, "Show/Season 1/Show - 02.mkv")),
+                         ["Show/Fonts/all.ttf", "Show/Season 1/Fonts/one.ttf"])
+        self.assertEqual(self.fonts(cat, "Show/Season 2/Show - 01.mkv"), ["Show/Fonts/all.ttf"])
+
+    def test_other_series_keep_their_fonts(self):
+        cat = self.layout(["Anime/A/A - 01.mkv", "Anime/A/A - 02.mkv", "Anime/B/B - 01.mkv", "Anime/B/B - 02.mkv",
+                           "Anime/B/Fonts/b.ttf", "Film.mkv", "Fonts/film.ttf"])
+        self.assertEqual(self.fonts(cat, "Anime/A/A - 01.mkv"), [])
+        self.assertEqual(self.fonts(cat, "Anime/B/B - 02.mkv"), ["Anime/B/Fonts/b.ttf"])
+        # a video directly in the library folder: the fonts folder beside it
+        self.assertEqual(self.fonts(cat, "Film.mkv"), ["Fonts/film.ttf"])
 
     # ---------------------------------------------------------------- sound
 

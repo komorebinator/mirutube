@@ -5,9 +5,11 @@ with E-AC3 in MKV, decode as H.264 and AAC and follow each other in time
 without a gap, and so do pieces made with a second audio stream and with an
 external sound file in place of the default — whose beeps come out at the
 moments they were made for, in sync with the video; an embedded text track
-and cp1251 and UTF-8 files come out as readable WebVTT
-(behaviour#readable-subtitles, behaviour#no-black-screen,
-behaviour#audio-tracks). Hardware encoders are tried in the order
+and cp1251 and UTF-8 files come out as readable WebVTT; an ASS track with a
+plate drawn under its sign comes out as WebVTT with its words and none of the
+drawing, and as ASS as it is, and the font an MKV carries comes out byte for
+byte (behaviour#readable-subtitles, behaviour#typeset-subtitles,
+behaviour#no-black-screen, behaviour#audio-tracks). Hardware encoders are tried in the order
 media#stream_segment gives, and the media details of watch#details are
 read."""
 
@@ -24,7 +26,56 @@ from mirutube.library import scan
 from tests import fmp4
 
 RUSSIAN = "Привет, мир! Съешь же ещё этих мягких французских булок."
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# An ASS track typeset as anime releases are (behaviour#typeset-subtitles): a
+# red plate drawn over the top left quarter of the picture, a sign set on it,
+# and a line of dialogue at the bottom in a solid green box, so a screenshot
+# finds where it is drawn. PLATE is the plate's box in parts of the picture.
+TYPESET_SIGN = "ВЫВЕСКА"
+TYPESET_LINE = "Привет из MiruTube"
+TYPESET_DRAWING = "m 0 0 l 960 0 960 540 0 540"
+PLATE = (0.0, 0.0, 0.5, 0.5)
+TYPESET_ASS = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Liberation Sans,64,&H0000FF00,&H000000FF,&H0000FF00,&H0000FF00,0,0,0,0,100,100,0,0,3,6,0,2,40,40,40,1
+Style: Sign,Liberation Sans,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,1:00:00.00,Sign,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\c&H0000FF&\\p1}%s{\\p0}
+Dialogue: 1,0:00:00.00,1:00:00.00,Sign,,0,0,0,,{\\an5\\pos(480,270)}%s
+Dialogue: 0,0:00:00.00,1:00:00.00,Default,,0,0,0,,%s
+""" % (TYPESET_DRAWING, TYPESET_SIGN, TYPESET_LINE)
+# the font it is set in, carried by the MKV: Liberation Sans, as JASSUB brings it
+TYPESET_FONT = os.path.join(ROOT, "mirutube", "static", "vendor", "jassub", "default.woff2")
+
 SRT = "1\n00:00:00,500 --> 00:00:02,000\n%s\n\n2\n00:00:02,000 --> 00:00:02,800\nВторая строка\n" % RUSSIAN
+
+
+def make_typeset(folder, name, duration, size="320x180", picture="testsrc"):
+    """`name`.mkv in `folder`: H.264 and AAC, TYPESET_ASS as its subtitle
+    track and TYPESET_FONT attached; returns its path. `picture` is the
+    lavfi source of the video, `color=c=gray` for a picture all of one colour."""
+    ass = os.path.join(folder, ".typeset.ass")
+    with open(ass, "w", encoding="utf-8") as f:
+        f.write(TYPESET_ASS)
+    path = os.path.join(folder, name + ".mkv")
+    ffmpeg("-f", "lavfi", "-i", "%s%ssize=%s:rate=25:duration=%d" % (picture, ":" if "=" in picture else "=",
+                                                                     size, duration),
+           "-f", "lavfi", "-i", "sine=frequency=440:duration=%d" % duration, "-i", ass,
+           "-map", "0", "-map", "1", "-map", "2",
+           "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50",
+           "-c:a", "aac", "-c:s", "ass", "-metadata:s:s:0", "language=rus",
+           # the track's events last an hour; the video, not they, says how long it is
+           "-attach", TYPESET_FONT, "-metadata:s:t", "mimetype=font/woff2", "-t", str(duration), path)
+    os.remove(ass)
+    return path
 
 
 def ffmpeg(*args):
@@ -138,6 +189,10 @@ class Media(unittest.TestCase):
         cls.utf8 = os.path.join(cls.folder, "playable.ru.srt")
         with open(cls.utf8, "w", encoding="utf-8") as f:
             f.write(SRT)
+        cls.typeset = make_typeset(cls.folder, "typeset", 3)
+        cls.typeset_file = os.path.join(cls.folder, "typeset.ass")
+        with open(cls.typeset_file, "w", encoding="utf-8") as f:
+            f.write(TYPESET_ASS)
         cls.cp1251 = os.path.join(cls.folder, "old-divx.rus.srt")
         with open(cls.cp1251, "wb") as f:
             f.write(SRT.encode("cp1251"))
@@ -240,6 +295,48 @@ class Media(unittest.TestCase):
 
     def test_cp1251_file_to_vtt(self):
         self.assertReadableVtt(media.subtitles_vtt(self.cp1251))
+
+    def assertTypesetVtt(self, vtt):
+        # the words stay; the plate, a drawing, is neither text nor a cue
+        self.assertIn(TYPESET_SIGN, vtt)
+        self.assertIn(TYPESET_LINE, vtt)
+        self.assertNotIn("m 0 0 l", vtt)
+        self.assertEqual(vtt.count("-->"), 2, vtt)
+
+    def test_embedded_ass_to_vtt_drops_drawings(self):
+        stream = media.probe(self.typeset)["subtitles"][0]["stream"]
+        self.assertTypesetVtt(media.subtitles_vtt(self.typeset, stream=stream, ass=True))
+
+    def test_ass_file_to_vtt_drops_drawings(self):
+        self.assertTypesetVtt(media.subtitles_vtt(self.typeset_file))
+
+    def test_ass_as_it_is(self):
+        stream = media.probe(self.typeset)["subtitles"][0]["stream"]
+        for ass in (media.subtitles_ass(self.typeset, stream), media.subtitles_ass(self.typeset_file)):
+            self.assertIn(TYPESET_DRAWING, ass)
+            self.assertIn(TYPESET_SIGN, ass)
+            self.assertIn("PlayResX: 1920", ass)
+
+    def test_drawing_mode_ends_with_p0(self):
+        self.assertEqual(media._drawn_text(r"{\pos(1,2)\p1}m 0 0 l 1 1{\p0}Sign{\p2}m 1 1"),
+                         r"{\pos(1,2)\p1}{\p0}Sign{\p2}")
+        # \pos and \pbo are not drawing mode
+        self.assertEqual(media._drawn_text(r"{\pos(5,5)\pbo2}Words"), r"{\pos(5,5)\pbo2}Words")
+
+    def test_attached_font(self):
+        fonts = media.probe(self.typeset)["fonts"]
+        self.assertEqual([f["filename"] for f in fonts], ["default.woff2"])
+        self.assertEqual(media.probe(self.playable)["fonts"], [])
+        with open(TYPESET_FONT, "rb") as f:
+            self.assertEqual(media.font(self.typeset, fonts[0]["stream"]), f.read())
+
+    def test_ass_tracks_are_marked(self):
+        cat = scan(self.lib)
+        video = cat["videos"]["library/Clips/typeset.mkv"]
+        self.assertEqual(sorted((t["kind"], t["format"]) for t in video["subtitles"]),
+                         [("embedded", "ass"), ("external", "ass")])
+        self.assertEqual(video["fonts"], 1)
+        self.assertEqual({t["format"] for t in cat["videos"]["library/Clips/playable.mkv"]["subtitles"]}, {"vtt"})
 
     def test_decode_order(self):
         self.assertEqual(media.decode_text("ёж".encode("utf-8")), "ёж")
