@@ -1,4 +1,4 @@
-description: "How work is done on MiruTube. The maintainer works on `main`; every push of what goes into the image builds it as `experimental`, which the maintainer's own computer — a Borshevik with a GPU, installed with the experimental drop-in — updates itself to. That image is checked there twice: by the tests run against it, and by the maintainer using it. A GitHub Release then promotes that very image to the version and `latest`, which every installed MiruTube updates itself to; a release never builds an image of its own, so what people receive is what was checked."
+description: How work is done on MiruTube. The maintainer works on `main`; every push of what goes into the image builds it as `experimental`, which the maintainer's own computer — a Borshevik with a GPU, installed with the experimental drop-in — updates itself to. A release starts with raising the version on `main`, which builds `experimental` once more, now saying that version; that image is checked twice — by the tests run against it, and by the maintainer using it — and a GitHub Release then promotes that very image to the version and `latest`, which every installed MiruTube updates itself to. A release never builds an image of its own, so what people receive is what was checked, and it says the version it was released as.
 tracker:
   type: "@GitHub"
 extends: "@DuckWorkflow"
@@ -7,7 +7,7 @@ versioning:
   type: "@SemVer"
 release_notes: "@GitHub#recipes#read_release"
 guidelines:
-  - "A release is the image that was checked, never a new build: `experimental` is promoted to the version and `latest` only after check_image passed against it and the maintainer has used it on their own computer and said it works. A rebuild would bring what was never checked — yt-dlp and Debian's packages are fetched anew on every build — so image_promote refuses a release whose commit changes what the image is built from since the commit `experimental` was built from."
+  - "A release is the image that was checked, never a new build: the version is raised first, `experimental` is built from that commit and says that version, and only that image is promoted, after check_image passed against it and the maintainer has used it on their own computer and said it works. A rebuild would bring what was never checked — yt-dlp and Debian's packages are fetched anew on every build — so image_promote refuses a release whose tag changes what the image is built from since the commit `experimental` was built from, or whose version is not the one the image says."
   - Push to `main` only once the tests pass in the working tree, those that build an image from it and run it included (@MiruTubeApp#tests#container, @MiruTubeApp#tests#browser). A push of what goes into the image replaces `experimental` on the maintainer's computer at its next update, so a change that does not start is one the maintainer lives with until the next push.
 branches:
   - id: main
@@ -15,7 +15,7 @@ branches:
 channels:
   - id: experimental_image
     from: main
-    description: "`ghcr.io/komorebinator/mirutube:experimental`, built by image_build on every push to `main` that changes what the image is built from, and labelled with the commit it was built from: what the maintainer's computer runs, installed with the drop-in `experimental.conf` beside the unit, and what check_image runs against. The image a release promotes."
+    description: "`ghcr.io/komorebinator/mirutube:experimental`, built by image_build on every push to `main` that changes what the image is built from, and labelled with the commit it was built from and the version it says: what the maintainer's computer runs, installed with the drop-in `experimental.conf` beside the unit, and what check_image runs against. The one built from a version's commit is the image a release promotes."
   - id: releases
     from: experimental_image
     description: GitHub Releases, one per version, each with its release notes — the record of what changed — and with `mirutube.container`, `nvidia.conf` and `experimental.conf` attached, the files MiruTube is installed from.
@@ -43,15 +43,19 @@ steps:
     when: main carries the change, and no check_image has passed against an `experimental` labelled with a commit that contains it
     operation: "@MiruTubeWorkflow#recipes#check_image"
   - id: image_checked
-    description: check_image passed against the `experimental` image of the change, and the maintainer's computer runs that image. What moves it on is the maintainer using MiruTube there — the behaviour asked for, and nothing around it broken — and saying it works; only the maintainer can say so.
-    when: check_image passed against the `experimental` image of the change, and the maintainer has not yet said it works
-  - id: accepted
-    description: The maintainer has used the `experimental` image of the change and said it works; no version names it yet.
-    when: the maintainer has said the `experimental` image of the change works, and the latest release tag does not contain the change
     operation: "@DuckspecProject#recipes#prepare_release"
+    description: check_image passed against the `experimental` image of the change, and the maintainer's computer runs that image. What moves it on is the maintainer using MiruTube there and deciding that what `main` holds should be released — only the maintainer can decide so; more changes may come first, each passing through the steps above.
+    when: check_image passed against the `experimental` image of the change, and main carries no `version` that no tag names
   - id: versioned
-    description: A version covering the change is prepared and on `main`. The bump changes nothing the image is built from, so it builds no image, and `experimental` is still the image that was checked.
-    when: main carries a `version` that no tag names yet
+    description: A version is prepared and on `main`. Its bump changes `spec/MiruTube.yaml`, which the image is built from, so image_build makes `experimental` from that commit, and the image says that version as its own (@MiruTubeApp#decisions#version-in-image); nothing has been checked against it yet.
+    when: main carries a `version` that no tag names yet, and no check_image has passed against an `experimental` built from the commit that set it
+    operation: "@MiruTubeWorkflow#recipes#check_image"
+  - id: version_checked
+    description: check_image passed against the `experimental` image built from the version's commit, and the maintainer's computer runs that image — the one a release will promote, its version in its settings. What moves it on is the maintainer using it and saying it works; only the maintainer can say so.
+    when: check_image passed against the `experimental` built from the commit that set a `version` no tag names, and the maintainer has not yet said it works
+  - id: accepted
+    description: The maintainer has used the `experimental` image of the version and said it works; no release names it yet.
+    when: the maintainer has said the `experimental` image of a `version` no tag names works
     operation: "@GitHub#recipes#create_release"
   - id: released
     description: The change is named by a published version, with release notes saying what changed, and image_promote has copied the `experimental` image that was checked to that version and `latest`, which every installed MiruTube updates itself to.
@@ -60,11 +64,11 @@ components:
   - id: image_build
     type: GitHub Actions workflow
     src: .github/workflows/image.yml
-    description: Builds the image from the source on every push to `main` that changes what it is built from — `mirutube/`, `Containerfile`, `image/`, `.containerignore` — labels it with the commit (`org.opencontainers.image.revision`) and pushes it to `ghcr.io/komorebinator/mirutube` as `experimental`. A push that changes nothing of these, a version bump among them, builds nothing, so `experimental` stays the image that was checked.
+    description: Builds the image from the source on every push to `main` that changes what it is built from — `mirutube/`, `Containerfile`, `image/`, `.containerignore`, and `spec/MiruTube.yaml`, whose `version` the image says (@MiruTubeApp#decisions#version-in-image) — labels it with the commit (`org.opencontainers.image.revision`) and the version (`org.opencontainers.image.version`), passes the version, how many commits came after the one that set it and the commit in, and pushes it to `ghcr.io/komorebinator/mirutube` as `experimental`. A version bump changes `spec/MiruTube.yaml`, so it builds the image a release will promote; a push that changes nothing of these builds nothing.
   - id: image_promote
     type: GitHub Actions workflow
     src: .github/workflows/release.yml
-    description: When a release is published, copies the `experimental` image, by its digest, to the release's version and to `latest`, without building it again, and attaches `mirutube.container`, `nvidia.conf` and `experimental.conf` to the release. It refuses — and the release then has no image — when what the image is built from changed between the commit `experimental` is labelled with and the release's tag, since the image would not be that commit's.
+    description: When a release is published, copies the `experimental` image, by its digest, to the release's version and to `latest`, without building it again, and attaches `mirutube.container`, `nvidia.conf` and `experimental.conf` to the release. It refuses — and the release then has no image — when what the image is built from changed between the commit `experimental` is labelled with and the release's tag, since the image would not be that commit's, and when the version the image is labelled with is not the release's, since it would say another version than it is released as.
 recipes:
   - id: check_image
     description: "Runs the tests that take an image against a built one — by default `ghcr.io/komorebinator/mirutube:experimental` — on the maintainer's computer, where the GPU and Podman are: it is installed as service installs it, transcodes on the GPU, downloads a torrent and a link, and its page is used in a browser as two devices"

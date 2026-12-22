@@ -35,7 +35,7 @@ import zlib
 from urllib.parse import quote
 from xml.etree import ElementTree
 
-from mirutube import qr
+from mirutube import qr, version
 from mirutube.library import Library, RESCAN_AFTER, short_ids
 from mirutube.server import (COMMANDS_KEPT, DEVICE_GRACE, Devices, ViewerSlots, _move_old_store, continue_list,
                              is_local_request, read_config)
@@ -132,7 +132,9 @@ class Server(unittest.TestCase):
             [sys.executable, "-m", "mirutube", cls.lib, "--port", str(cls.port),
              "--host", "127.0.0.1", "--cache", os.path.join(cls.tmp, "cache"),
              "--data", os.path.join(cls.tmp, "data"), "--quiet"],
-            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            # run from its source, as no image's environment says otherwise
+            env={k: v for k, v in os.environ.items() if k not in version.ENVIRONMENT.values()})
         deadline = time.monotonic() + 20
         while True:
             try:
@@ -987,6 +989,10 @@ class Server(unittest.TestCase):
             self.assertEqual(self.post("/api/settings/shared", bad)[0], 400, bad)
         self.assertEqual(self.get_json("/api/settings")["shared"]["subtitle_size"], 150)  # none half-applied
 
+    def test_settings_say_the_version_of_the_source(self):
+        # behaviour#which-version: run from its source, as a maintainer does
+        self.assertEqual(self.get_json("/api/settings")["version"], version.of_source(ROOT))
+
     def test_continue_row_reaches_every_page(self):
         # behaviour#resume#scenarios#live-row: the row is sent when it
         # changes, and a position moving on within a video sends nothing
@@ -1808,6 +1814,76 @@ class SavedCatalogue(unittest.TestCase):
             f.write("{not json")
         cat = Library([self.lib], probe=self.probe, saved=self.saved).catalogue()
         self.assertIn("library/Show/Show - 01.mp4", cat["videos"])
+
+
+class Version(unittest.TestCase):
+    """version: a source tree's version and the commits after the one that
+    set it, as git has them, and an image's environment winning over them."""
+
+    def setUp(self):
+        self.tree = tempfile.mkdtemp(prefix="mirutube-version-")
+        self.addCleanup(shutil.rmtree, self.tree, ignore_errors=True)
+        self.git("init", "-q")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.tree, *args], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def commit(self, version_line, description="A video server", other=None):
+        os.makedirs(os.path.join(self.tree, "spec"), exist_ok=True)
+        with open(os.path.join(self.tree, "spec", "MiruTube.yaml"), "w") as f:
+            f.write("name: MiruTube\n%s\ndescription: %s\n" % (version_line, description))
+        if other:
+            with open(os.path.join(self.tree, other), "w") as f:
+                f.write(other)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        return self.git("rev-parse", "--short=7", "HEAD")
+
+    def test_counted_from_the_commit_that_set_the_version(self):
+        set_at = self.commit("version: 1.2.0")
+        self.assertEqual(version.of_source(self.tree), {"version": "1.2.0", "commits": 0, "revision": set_at})
+        self.commit("version: 1.2.0", other="server.py")
+        # another line of the project file changed: still counted from the version
+        head = self.commit("version: 1.2.0", description="A video server for the home")
+        self.assertEqual(version.of_source(self.tree), {"version": "1.2.0", "commits": 2, "revision": head})
+        # as it was at a commit an image was built from
+        self.assertEqual(version.of_source(self.tree, set_at),
+                         {"version": "1.2.0", "commits": 0, "revision": set_at})
+        raised = self.commit('version: "1.3.0"')
+        self.assertEqual(version.of_source(self.tree), {"version": "1.3.0", "commits": 0, "revision": raised})
+        self.assertEqual(version.of_source(self.tree, head)["version"], "1.2.0")
+
+    def test_what_cannot_be_read_is_left_out(self):
+        self.assertEqual(version.of_source(self.tree), {"version": None, "commits": None, "revision": None})
+        # a project file never committed: its version, but nothing to count
+        os.makedirs(os.path.join(self.tree, "spec"))
+        with open(os.path.join(self.tree, "spec", "MiruTube.yaml"), "w") as f:
+            f.write("version: 1.0.0\n")
+        self.assertEqual(version.of_source(self.tree), {"version": "1.0.0", "commits": None, "revision": None})
+        outside = tempfile.mkdtemp(prefix="mirutube-no-git-")
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        self.assertEqual(version.of_source(outside), {"version": None, "commits": None, "revision": None})
+
+    def test_the_image_environment_wins(self):
+        self.commit("version: 1.2.0")
+        built = {"MIRUTUBE_VERSION": "1.3.0", "MIRUTUBE_COMMITS": "3",
+                 "MIRUTUBE_REVISION": "07a83e61be85f910806d2b149506afedb11e91cb"}
+        self.assertEqual(version.current(built, self.tree), {"version": "1.3.0", "commits": 3, "revision": "07a83e6"})
+        self.assertEqual(version.current({"MIRUTUBE_VERSION": "1.3.0", "MIRUTUBE_COMMITS": "",
+                                          "MIRUTUBE_REVISION": "unknown"}, self.tree),
+                         {"version": "1.3.0", "commits": None, "revision": None})
+        # an image built with no version, as a Containerfile's empty argument
+        # leaves it: the source, which in an image is not there
+        self.assertEqual(version.current({"MIRUTUBE_VERSION": ""}, self.tree)["version"], "1.2.0")
+
+    def test_build_arguments_as_image_build_passes_them(self):
+        self.commit("version: 1.2.0")
+        self.commit("version: 1.2.0", other="server.py")
+        full = self.git("rev-parse", "HEAD")
+        self.assertEqual(version.build_args(self.tree), {"VERSION": "1.2.0", "COMMITS": "1", "REVISION": full})
 
 
 class FirstStart(unittest.TestCase):

@@ -1,7 +1,8 @@
 """Runs image as service does — the one tests/image.py picks: named by
 MIRUTUBE_TEST_IMAGE and checked to be main's, else built from the working
 tree — against a test library outside the user's home: the page and a video
-are served, a folder
+are served, the image says the version, the commits after it and the commit
+of the source it was built from, in its labels and in settings, a folder
 added in settings by its path on the computer is scanned, what the server
 keeps is written to the mounted data folder and owned by the user, ffmpeg
 in the image has the VAAPI encoders and NVENC, a piece of a video is
@@ -24,8 +25,9 @@ import time
 import unittest
 import uuid
 
+from mirutube import version
 from mirutube.library import short_ids
-from tests.image import ROOT, gpu_options, image_under_test, run_mirutube
+from tests.image import REVISION_LABEL, ROOT, VERSION_LABEL, gpu_options, image_under_test, run_mirutube
 from tests.test_media import ffmpeg
 
 QUADLET = ["/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet",
@@ -101,6 +103,20 @@ class Container(unittest.TestCase):
         status, _, body = self.request("GET", "/video/" + episode, headers={"Range": "bytes=0-9"})
         self.assertEqual((status, len(body)), (206, 10))
         self.assertEqual(self.request("GET", "/thumb/" + episode)[0], 200)
+
+    def test_says_its_version(self):
+        # behaviour#which-version: what image_build passed in, in the image's
+        # labels and in settings, as version#of_source reads it from the
+        # commit the image was built from
+        labels = json.loads(podman("image", "inspect", "--format", "{{json .Labels}}", self.image).stdout)
+        revision = labels[REVISION_LABEL]
+        dirty = revision.endswith("-dirty")
+        expected = version.of_source(ROOT, None if dirty else revision)
+        self.assertIsNotNone(expected["version"])
+        self.assertEqual(labels[VERSION_LABEL], expected["version"])
+        status, _, body = self.request("GET", "/api/settings")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body)["version"], expected)
 
     def test_page_served(self):
         status, _, body = self.request("GET", "/")

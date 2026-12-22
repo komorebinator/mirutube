@@ -2,15 +2,16 @@
 // (decisions#settings-card): the library folders with the free space on each — changed only
 // on the computer MiruTube runs on, shown read-only elsewhere
 // (decisions#settings-local) — what was removed from the library, each with
-// Bring back (behaviour#library-control), and the settings shared by the
-// household, changed from any device for every device.
+// Bring back (behaviour#library-control), the settings shared by the
+// household, changed from any device for every device, and which MiruTube
+// runs (behaviour#which-version).
 
 import { confirmAction, tell } from "./dialog.js";
 import { $, el } from "./dom.js";
 import { getJSON, request } from "./api.js";
 import { state, listen, notify } from "./state.js";
 import { formatSize } from "./format.js";
-import { t, fromServer } from "./i18n.js";
+import { t, tn, fromServer } from "./i18n.js";
 
 const SUBTITLE_SIZES = [75, 100, 125, 150, 200];
 
@@ -89,10 +90,24 @@ async function changeShared(change) {
   notify("settings");
 }
 
+// `MiruTube 1.3.0`, and for an image built past it how far past and from
+// which commit: `MiruTube 1.3.0 and 3 changes after it · 07a83e6`.
+function renderVersion() {
+  const v = settings.version || {};
+  let text = t("Which version runs is not known.");
+  if (v.version) {
+    text = "MiruTube " + v.version;
+    if (v.commits) text += " " + tn(v.commits, "and {} change after it", "and {} changes after it");
+    if (v.commits && v.revision) text += " · " + v.revision;
+  }
+  $("version").textContent = text;
+}
+
 function render() {
   renderFolders();
   renderExcluded();
   renderShared();
+  renderVersion();
 }
 
 async function changeFolders(action, folder) {

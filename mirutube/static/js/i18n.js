@@ -239,6 +239,9 @@ const RU = {
   "The language of MiruTube on every device.": "Язык MiruTube на всех устройствах.",
   "Browser's language": "Язык браузера",
   "Removed from the library": "Убрано из библиотеки",
+  "About": "О программе",
+  "and {} changes after it": { one: "и {} изменение после неё", few: "и {} изменения после неё", many: "и {} изменений после неё", other: "и {} изменения после неё" },
+  "Which version runs is not known.": "Какая версия запущена, неизвестно.",
   "Nothing was removed. A video or a folder removed from the library shows here, to bring back.":
     "Ничего не убрано. Видео или папка, убранные из библиотеки, появятся здесь, чтобы их можно было вернуть.",
   "Folder": "Папка",

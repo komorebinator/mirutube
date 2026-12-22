@@ -1,5 +1,6 @@
 # image_build: every push to main that changes what the image is built from
-# builds it as `experimental`, labelled with the commit, for the computers
+# builds it as `experimental`, labelled with the commit and the version it
+# says (decisions#version-in-image), for the computers
 # that try the next version and for check_image. Releases do not build: they
 # promote this image (release.yml), so what people receive is what was checked.
 name: image
@@ -12,6 +13,7 @@ on:
       - Containerfile
       - "image/**"
       - .containerignore
+      - spec/MiruTube.yaml
       - .github/workflows/image.yml
 
 permissions:
@@ -25,8 +27,11 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # the whole history: the version's commits are counted from it
+          fetch-depth: 0
       - name: Build
-        run: podman build --build-arg REVISION=${{ github.sha }} -t "$IMAGE:experimental" .
+        run: podman build $(python3 -m mirutube.version) -t "$IMAGE:experimental" .
       - name: Push
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | podman login ghcr.io -u "${{ github.actor }}" --password-stdin

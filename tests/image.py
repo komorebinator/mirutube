@@ -13,11 +13,14 @@ import shutil
 import subprocess
 import time
 
+from mirutube import version
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOCAL = "localhost/mirutube:test"
 # what the image is built from (@MiruTubeWorkflow#components#image_build)
-BUILD_PATHS = ("mirutube", "Containerfile", "image", ".containerignore")
+BUILD_PATHS = ("mirutube", "Containerfile", "image", ".containerignore", "spec/MiruTube.yaml")
 REVISION_LABEL = "org.opencontainers.image.revision"
+VERSION_LABEL = "org.opencontainers.image.version"
 
 _image = None
 
@@ -68,10 +71,12 @@ def image_under_test():
         check_revision(revision)
         _image = named
     else:
-        revision = git("rev-parse", "HEAD").stdout.strip() or "unknown"
+        # built with the arguments image_build passes, so the two count alike
+        args = version.build_args(ROOT)
         if git("status", "--porcelain", "--", *BUILD_PATHS).stdout.strip():
-            revision += "-dirty"
-        build = podman("build", "--build-arg", "REVISION=" + revision, "-t", LOCAL, ROOT, check=False)
+            args["REVISION"] += "-dirty"
+        build = podman("build", *("--build-arg=%s=%s" % a for a in args.items()), "-t", LOCAL, ROOT,
+                       check=False)
         if build.returncode:
             raise RuntimeError("the image did not build:\n" + build.stdout[-3000:] + build.stderr[-3000:])
         _image = LOCAL

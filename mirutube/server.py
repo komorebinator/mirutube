@@ -59,7 +59,8 @@ Routes:
                                       {device, action: load, video, position, audio|null,
                                        subtitle|null, volume?, speed?} -> {ok}
   GET  /api/settings                  {local, library_folders: [{name, folder, free, size}...],
-                                       excluded: [...], shared: {subtitle_size, seed_torrents, language}}
+                                       excluded: [...], shared: {subtitle_size, seed_torrents, language},
+                                       version: {version, commits, revision}}
   POST /api/settings/shared           {<setting>: value, ...} -> shared settings; from any device
   POST /api/settings/library-folders  {action: add|remove, folder} -> settings;
                                       from the computer MiruTube runs on alone
@@ -102,7 +103,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from mirutube import certificates, media, qr
+from mirutube import certificates, media, qr, version
 from mirutube.downloads import PIECE_LIMIT, TORRENT_LIMIT, Downloads, NotSupported
 from mirutube.library import CATALOGUE_FILE, Library, VIDEO_EXTENSIONS, normalise, on_host
 from mirutube.store import SHARED_SETTINGS, Store
@@ -948,8 +949,8 @@ class Handler(BaseHTTPRequestHandler):
     def settings(self):
         """server#settings: the library folders with the size and the free
         space of the disk of each, what was removed from the library with what each is — a
-        video, a folder, or gone from the disk since — and the shared
-        settings."""
+        video, a folder, or gone from the disk since — the shared settings, and
+        which MiruTube runs (version#current)."""
         excluded = []
         for path in self.store.excluded():
             full = self.library.resolve(path)
@@ -962,7 +963,8 @@ class Handler(BaseHTTPRequestHandler):
                 "library_folders": [dict(name=n, folder=f, **disk_space(on_host(f)))
                                     for n, f in self.library.folders.items()],
                 "excluded": excluded,
-                "shared": self.store.shared_settings()}
+                "shared": self.store.shared_settings(),
+                "version": running_version()}
 
     def change_shared_settings(self, data):
         """server#settings: store#fields#shared_settings, changed from any
@@ -1583,6 +1585,17 @@ def _log_encoder():
     hardware encoders takes a moment the server need not wait for."""
     encoder = media.transcoder()
     print("MiruTube: converting with %s" % media.describe_encoder(encoder), flush=True)
+
+
+_running = None
+
+
+def running_version():
+    """version#current, read once: what runs does not change while it runs."""
+    global _running
+    if _running is None:
+        _running = version.current()
+    return _running
 
 
 def disk_space(folder):
