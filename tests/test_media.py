@@ -30,12 +30,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # An ASS track typeset as anime releases are (behaviour#typeset-subtitles): a
 # red plate drawn over the top left quarter of the picture, a sign set on it,
-# and a line of dialogue at the bottom in a solid green box, so a screenshot
-# finds where it is drawn. PLATE is the plate's box in parts of the picture.
+# a line of dialogue at the bottom in a solid green box and one at the top in
+# a cyan box, each colour for a screenshot to find; a magenta plate in the top
+# right corner from 0:20 on, for a seek to show; and the same row of `i`s set
+# twice on the right, in yellow in Liberation Sans and in blue in DejaVu Sans
+# Mono, so the width of the blue row says whether a font the video brings was
+# drawn with. PLATE is the red plate's box and LATE_PLATE a point inside the
+# magenta one, in parts of the picture; FONT_ROWS the rows, in parts of the
+# picture's height, that run through the `i`s, yellow then blue.
 TYPESET_SIGN = "ВЫВЕСКА"
 TYPESET_LINE = "Привет из MiruTube"
+TYPESET_TOP_LINE = "Сверху"
 TYPESET_DRAWING = "m 0 0 l 960 0 960 540 0 540"
 PLATE = (0.0, 0.0, 0.5, 0.5)
+LATE_PLATE = (1650 / 1920, 200 / 1080)
+MONO_FONT = "DejaVu Sans Mono"
+FONT_ROWS = (655 / 1080, 805 / 1080)
 TYPESET_ASS = """[Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
@@ -51,17 +61,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,1:00:00.00,Sign,,0,0,0,,{\\an7\\pos(0,0)\\bord0\\shad0\\c&H0000FF&\\p1}%s{\\p0}
 Dialogue: 1,0:00:00.00,1:00:00.00,Sign,,0,0,0,,{\\an5\\pos(480,270)}%s
 Dialogue: 0,0:00:00.00,1:00:00.00,Default,,0,0,0,,%s
-""" % (TYPESET_DRAWING, TYPESET_SIGN, TYPESET_LINE)
+Dialogue: 0,0:00:00.00,1:00:00.00,Default,,0,0,0,,{\\an8\\c&HFFFF00&\\3c&HFFFF00&}%s
+Dialogue: 0,0:00:20.00,1:00:00.00,Sign,,0,0,0,,{\\an7\\pos(1500,100)\\bord0\\shad0\\c&HFF00FF&\\p1}m 0 0 l 300 0 300 200 0 200{\\p0}
+Dialogue: 0,0:00:00.00,1:00:00.00,Sign,,0,0,0,,{\\an7\\pos(1100,600)\\fnLiberation Sans\\b0\\fs80\\bord0\\shad0\\c&H00FFFF&}iiiiiiiiii
+Dialogue: 0,0:00:00.00,1:00:00.00,Sign,,0,0,0,,{\\an7\\pos(1100,750)\\fn%s\\b0\\fs80\\bord0\\shad0\\c&HFF0000&}iiiiiiiiii
+""" % (TYPESET_DRAWING, TYPESET_SIGN, TYPESET_LINE, TYPESET_TOP_LINE, MONO_FONT)
 # the font it is set in, carried by the MKV: Liberation Sans, as JASSUB brings it
 TYPESET_FONT = os.path.join(ROOT, "mirutube", "static", "vendor", "jassub", "default.woff2")
 
 SRT = "1\n00:00:00,500 --> 00:00:02,000\n%s\n\n2\n00:00:02,000 --> 00:00:02,800\nВторая строка\n" % RUSSIAN
 
 
-def make_typeset(folder, name, duration, size="320x180", picture="testsrc"):
+FONT_TYPES = {".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf"}
+
+
+def make_typeset(folder, name, duration, size="320x180", picture="testsrc", fonts=(TYPESET_FONT,)):
     """`name`.mkv in `folder`: H.264 and AAC, TYPESET_ASS as its subtitle
-    track and TYPESET_FONT attached; returns its path. `picture` is the
-    lavfi source of the video, `color=c=gray` for a picture all of one colour."""
+    track and `fonts` attached; returns its path. `picture` is the lavfi
+    source of the video, `color=c=gray` for a picture all of one colour."""
     ass = os.path.join(folder, ".typeset.ass")
     with open(ass, "w", encoding="utf-8") as f:
         f.write(TYPESET_ASS)
@@ -72,8 +89,10 @@ def make_typeset(folder, name, duration, size="320x180", picture="testsrc"):
            "-map", "0", "-map", "1", "-map", "2",
            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50",
            "-c:a", "aac", "-c:s", "ass", "-metadata:s:s:0", "language=rus",
+           *[arg for n, font in enumerate(fonts) for arg in (
+               "-attach", font, "-metadata:s:t:%d" % n, "mimetype=" + FONT_TYPES[os.path.splitext(font)[1]])],
            # the track's events last an hour; the video, not they, says how long it is
-           "-attach", TYPESET_FONT, "-metadata:s:t", "mimetype=font/woff2", "-t", str(duration), path)
+           "-t", str(duration), path)
     os.remove(ass)
     return path
 
@@ -300,8 +319,10 @@ class Media(unittest.TestCase):
         # the words stay; the plate, a drawing, is neither text nor a cue
         self.assertIn(TYPESET_SIGN, vtt)
         self.assertIn(TYPESET_LINE, vtt)
+        self.assertIn(TYPESET_TOP_LINE, vtt)
         self.assertNotIn("m 0 0 l", vtt)
-        self.assertEqual(vtt.count("-->"), 2, vtt)
+        # the sign, the two lines and the two rows of `i`s; the plates are gone
+        self.assertEqual(vtt.count("-->"), 5, vtt)
 
     def test_embedded_ass_to_vtt_drops_drawings(self):
         stream = media.probe(self.typeset)["subtitles"][0]["stream"]

@@ -14,6 +14,7 @@ import http.client
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -22,7 +23,8 @@ import uuid
 from mirutube.library import short_ids
 from tests.cdp import Browser
 from tests.image import ROOT, have_podman, podman, run_mirutube
-from tests.test_media import PLATE, TYPESET_DRAWING, TYPESET_LINE, ffmpeg, make_typeset
+from tests.test_media import (FONT_ROWS, LATE_PLATE, MONO_FONT, PLATE, TYPESET_ASS, TYPESET_DRAWING, TYPESET_FONT,
+                              TYPESET_LINE, ffmpeg, make_typeset)
 
 CHROMIUM = "localhost/mirutube-chromium:test"
 EPISODE_SECONDS = 40
@@ -44,9 +46,16 @@ EP = [I("media/Show/Show - %02d.mp4" % n) for n in (1, 2, 3)]
 # a video of its own with an ASS track typeset over a grey picture
 # (behaviour#typeset-subtitles)
 TYPESET = I("media/Typeset.mkv")
+# a video of its own with no font in it, its ASS track and the font that
+# track is set in beside it, in a Fonts folder (library#match_fonts)
+LETTERED = I("media/Lettered/Lettered.mkv")
+MONO_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"  # in the browser's image
 # what a browser without requestVideoFrameCallback is, for the page: one
 # JASSUB cannot run in, as an old TV's
 OLD_BROWSER = "delete HTMLVideoElement.prototype.requestVideoFrameCallback;"
+# the boxes of the fixture's dialogue: at the bottom, and at the top
+GREEN = lambda c: c[1] > 150 and c[0] < 100 and c[2] < 100
+CYAN = lambda c: c[1] > 200 and c[2] > 200 and c[0] < 80
 # what a weak device is, for the page: every answer of JASSUB's worker comes
 # 150 ms late, so it is still busy when most frames come
 SLOW_DEVICE = """(() => {
@@ -56,7 +65,6 @@ SLOW_DEVICE = """(() => {
     return add.call(this, type, (e) => setTimeout(() => listener.call(this, e), 150), options);
   };
 })();"""
-
 
 @unittest.skipUnless(have_podman(), "no Podman to run the image and the browser with")
 class Page(unittest.TestCase):
@@ -76,8 +84,23 @@ class Page(unittest.TestCase):
                    os.path.join(cls.show, "Show - %02d.mp4" % n))
         with open(os.path.join(cls.show, "Show - 01.srt"), "w", encoding="utf-8") as f:
             f.write("1\n00:00:00,000 --> 00:00:%02d,000\nHello from MiruTube\n" % (EPISODE_SECONDS - 1))
+        # DejaVu Sans Mono, which nothing but the video brings to JASSUB
+        mono = os.path.join(cls.tmp, "DejaVuSansMono.ttf")
+        res = subprocess.run(["podman", "run", "--rm", "--entrypoint", "cat", CHROMIUM, MONO_PATH],
+                             capture_output=True, check=True)
+        with open(mono, "wb") as f:
+            f.write(res.stdout)
         make_typeset(os.path.dirname(cls.show), "Typeset", EPISODE_SECONDS, size="640x360",
-                     picture="color=c=gray")
+                     picture="color=c=gray", fonts=(TYPESET_FONT, mono))
+        lettered = os.path.join(os.path.dirname(cls.show), "Lettered")
+        os.makedirs(os.path.join(lettered, "Fonts"))
+        ffmpeg("-f", "lavfi", "-i", "color=c=gray:size=640x360:rate=25:duration=10",
+               "-f", "lavfi", "-i", "sine=frequency=440:duration=10",
+               "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-g", "50", "-c:a", "aac",
+               os.path.join(lettered, "Lettered.mkv"))
+        with open(os.path.join(lettered, "Lettered.ru.ass"), "w", encoding="utf-8") as f:
+            f.write(TYPESET_ASS)
+        shutil.copy(mono, os.path.join(lettered, "Fonts", "DejaVuSansMono.ttf"))
         cls.upload = os.path.join(cls.tmp, "to-upload")
         os.makedirs(cls.upload)
         ffmpeg("-f", "lavfi", "-i", "testsrc=size=160x90:rate=10:duration=3", "-c:v", "libx264",
@@ -302,21 +325,79 @@ class Page(unittest.TestCase):
         self.assertFalse(red(tv.pixel(*outside)), "the plate is drawn beyond its place")
         # the text layer draws nothing of it: the canvas does
         self.assertEqual(tv.eval("document.getElementById('subtitle-layer').textContent.trim()"), "")
+        self.assertDrawnInTheMonoFont(tv, "the font the MKV carries")
 
-    def dialogue(self, tv):
-        """Where the green box of the track's dialogue is drawn, (top, bottom)
-        in the page's CSS pixels, read down the middle of the picture; None
-        while it is not drawn."""
+    def row_width(self, page, fy, test):
+        """How wide what `test` takes for its colour is drawn across the row of
+        the picture at `fy` parts of its height, in CSS pixels; 0 for none."""
+        x0, y = self.picture_point(page, 0.0, fy)
+        x1, _ = self.picture_point(page, 1.0, fy)
+        xs = [x for x, c in enumerate(page.row(x0, y, x1 - x0)) if test(c)]
+        return xs[-1] - xs[0] if xs else 0
+
+    def assertDrawnInTheMonoFont(self, page, which):
+        """The row of `i`s set in DejaVu Sans Mono is drawn in it: more than
+        twice as wide as the same row in Liberation Sans, which is what it
+        comes out as when JASSUB lacks the font."""
+        yellow = lambda c: c[0] > 200 and c[1] > 200 and c[2] < 80
+        blue = lambda c: c[2] > 200 and c[0] < 80 and c[1] < 80
+        deadline = time.monotonic() + 15
+        while True:
+            narrow, wide = self.row_width(page, FONT_ROWS[0], yellow), self.row_width(page, FONT_ROWS[1], blue)
+            if narrow and wide > narrow * 2:
+                return
+            self.assertLess(time.monotonic(), deadline,
+                            "the row set in %s is not drawn in it, %s: %d px against %d px in Liberation Sans"
+                            % (MONO_FONT, which, wide, narrow))
+            time.sleep(0.3)
+
+    def test_ass_fonts_from_a_fonts_folder(self):
+        # behaviour#typeset-subtitles#scenarios#fonts-folder
+        tv = self.device("TV fonts folder")
+        tv.click("#library-heading")
+        self.play_here(tv, LETTERED)
+        tv.click("#np-toggle")
+        tv.wait("document.getElementById('player').paused")
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("!!document.querySelector('.subtitle-canvas')", message="JASSUB put no canvas over the video")
+        self.assertDrawnInTheMonoFont(tv, "the font of the Fonts folder")
+
+    def test_ass_seek_while_paused(self):
+        # player#subtitles: a seek while paused shows what the track has there
+        tv = self.device("TV seek")
+        tv.click("#library-heading")
+        self.play_here(tv, TYPESET)
+        tv.click("#np-toggle")
+        tv.wait("document.getElementById('player').paused")
+        self.choose_subtitles(tv, "Russian")
+        tv.wait("!!document.querySelector('.subtitle-canvas')", message="JASSUB put no canvas over the video")
+        magenta = lambda c: c[0] > 200 and c[2] > 200 and c[1] < 80
+        late = self.picture_point(tv, *LATE_PLATE)
+        self.assertFalse(magenta(tv.pixel(*late)), "the plate of 0:20 is drawn before it")
+        # the seek bar, as a user drags it, to 0:25
+        tv.eval("""(() => { const s = document.getElementById('np-seek'); s.value = '25';
+            s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); })()""")
+        tv.wait("document.getElementById('player').currentTime > 24 && document.getElementById('player').paused",
+                message="the seek did not reach 0:25, paused")
+        deadline = time.monotonic() + 10
+        while not magenta(tv.pixel(*late)):
+            self.assertLess(time.monotonic(), deadline, "a seek while paused did not draw the plate of 0:20")
+            time.sleep(0.3)
+
+    def dialogue(self, tv, colour):
+        """Where the box of the track's dialogue in `colour` is drawn, (top,
+        bottom) in the page's CSS pixels, read down the middle of the picture;
+        None while it is not drawn."""
         x, top = self.picture_point(tv, 0.5, 0.0)
         _, bottom = self.picture_point(tv, 0.5, 1.0)
-        rows = [y for y, c in enumerate(tv.column(x, top, bottom - top))
-                if c[1] > 150 and c[0] < 100 and c[2] < 100]
+        rows = [y for y, c in enumerate(tv.column(x, top, bottom - top)) if colour(c)]
         return (top + rows[0], top + rows[-1]) if rows else None
 
-    def wait_dialogue(self, tv, test, message):
+    def wait_dialogue(self, tv, test, message, colour=None):
+        colour = colour or GREEN
         deadline = time.monotonic() + 5
         while True:
-            box = self.dialogue(tv)
+            box = self.dialogue(tv, colour)
             if box and test(box):
                 return box
             self.assertLess(time.monotonic(), deadline, "%s: %r" % (message, box))
@@ -334,6 +415,7 @@ class Page(unittest.TestCase):
         tv.wait("!!document.querySelector('.subtitle-canvas')", message="JASSUB put no canvas over the video")
         tv.wait("document.body.classList.contains('bar-hidden')", timeout=10, message="the bar never hid")
         low = self.wait_dialogue(tv, lambda box: True, "the dialogue is not drawn")
+        top_line = self.wait_dialogue(tv, lambda box: True, "the dialogue at the top is not drawn", colour=CYAN)
         red = lambda c: c[0] > 200 and c[1] < 60 and c[2] < 60
         plate = [self.picture_point(tv, *at) for at in ((0.48, 0.48), (0.52, 0.25), (0.25, 0.52))]
         def plate_as_it_was():
@@ -346,6 +428,9 @@ class Page(unittest.TestCase):
         bar_top = tv.eval("document.getElementById('now-playing').getBoundingClientRect().top")
         self.wait_dialogue(tv, lambda box: box[1] < bar_top, "the bar covers the dialogue")
         plate_as_it_was()
+        # dialogue at the top stays where it is
+        self.wait_dialogue(tv, lambda box: abs(box[0] - top_line[0]) <= 2 and abs(box[1] - top_line[1]) <= 2,
+                           "the dialogue at the top moved with the bar", colour=CYAN)
         # and goes down: so does the dialogue
         tv.wait("document.body.classList.contains('bar-hidden')", timeout=10, message="the bar never hid")
         self.wait_dialogue(tv, lambda box: abs(box[1] - low[1]) <= 2,
@@ -355,6 +440,11 @@ class Page(unittest.TestCase):
         height = low[1] - low[0]
         self.wait_dialogue(tv, lambda box: box[1] - box[0] > height * 1.35,
                            "the dialogue did not grow with Subtitle size")
+        # so does the dialogue at the top, which stays at the top: its box
+        # grows on every side, so its top edge may rise, never sink
+        self.wait_dialogue(tv, lambda box: box[1] - box[0] > (top_line[1] - top_line[0]) * 1.35
+                           and box[0] <= top_line[0] + 1,
+                           "the dialogue at the top did not grow in its place", colour=CYAN)
         plate_as_it_was()
 
     def test_ass_track_on_a_device_too_slow_for_it(self):
@@ -556,3 +646,4 @@ class Page(unittest.TestCase):
         laptop.click("#add-folder button[type=submit]")
         laptop.wait("document.getElementById('folders-error').textContent === 'Не удалось добавить: нет такой папки'",
                     message="the server's refusal is not said in Russian")
+

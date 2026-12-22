@@ -34,6 +34,12 @@ let typesetToken = 0;
 let tooSlowFor = null;     // the video this device could not draw ASS for in time
 
 const JASSUB_URL = "/static/vendor/jassub/jassub.js";
+// JASSUB's default font, Liberation Sans, which libass draws with whatever
+// font a track names and neither the video nor its fonts folder brings. Given
+// with the video's own, it is there for the first frame: left to JASSUB, it is
+// fetched only once libass has missed it, after that frame is drawn without
+// every line in it — the plates too — and a paused player draws no other.
+const DEFAULT_FONT = "/static/vendor/jassub/default.woff2";
 // Whether JASSUB keeps up is judged over windows of this many frames the
 // player shows while playing; the first window — fonts loading, the first
 // glyphs drawn — is not judged.
@@ -112,7 +118,7 @@ async function startTypeset(ass) {
     t.canvas.className = "subtitle-canvas";
     player.insertAdjacentElement("afterend", t.canvas);
     t.instance = new (watched(JASSUB, t))({
-      video: player, canvas: t.canvas, subContent: content, fonts: ass.fonts,
+      video: player, canvas: t.canvas, subContent: content, fonts: [...ass.fonts, DEFAULT_FONT],
       queryFonts: false,  // no font is looked up beyond the video's own and JASSUB's default
     });
     await t.instance.ready;

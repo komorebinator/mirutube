@@ -241,9 +241,18 @@ class Page:
     def column(self, x, y, height):
         """The colours, (r, g, b) from the top down, the page shows in the
         column of CSS pixels at `x` from `y` down `height` pixels."""
+        return [row[0] for row in self.pixels(x, y, 1, height)]
+
+    def row(self, x, y, width):
+        """The colours, (r, g, b) from left to right, the page shows in the
+        row of CSS pixels at `y` from `x` across `width` pixels."""
+        return self.pixels(x, y, width, 1)[0]
+
+    def pixels(self, x, y, width, height):
+        """The colours the page shows in a box of CSS pixels, as rows."""
         shot = self.send("Page.captureScreenshot", format="png",
-                         clip={"x": x, "y": y, "width": 1, "height": max(1, int(height)), "scale": 1})
-        return [row[0] for row in png_rows(base64.b64decode(shot["data"]))]
+                         clip={"x": x, "y": y, "width": max(1, int(width)), "height": max(1, int(height)), "scale": 1})
+        return png_rows(base64.b64decode(shot["data"]))
 
     def set_files(self, selector, paths):
         """Chooses files in a file input, as its picker does."""
