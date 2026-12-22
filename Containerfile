@@ -38,6 +38,11 @@ ENTRYPOINT ["python3", "-m", "mirutube", "--data", "/data", "--cache", "/cache",
 ARG REVISION=unknown
 ARG VERSION=
 ARG COMMITS=
+# Buildah reuses a cached ENV or LABEL whatever the arguments they name now
+# hold, so a rebuild kept the last build's version; a RUN is cached by the
+# arguments in force, and with them changed it is run again, and so is what
+# follows it
+RUN echo "MiruTube $VERSION, $COMMITS commits after it, from $REVISION"
 ENV MIRUTUBE_VERSION=$VERSION \
     MIRUTUBE_COMMITS=$COMMITS \
     MIRUTUBE_REVISION=$REVISION
