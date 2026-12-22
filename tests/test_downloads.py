@@ -4,13 +4,15 @@ on seeding from there, and stops seeding with its files kept when seeding is
 turned off; a torrent paused gets nothing more until resumed and stays paused
 across a restart, and so does a link; a torrent deleted, unfinished or seeding, takes back what it
 brought, its .torrent and resume data included; a plain link to a video is
-fetched by yt-dlp into the library (behaviour#uploads).
+fetched by yt-dlp into the library (behaviour#uploads); saves made from many
+threads at once all succeed, the latest jobs kept.
 
 Needs libtorrent and yt-dlp, which the image has; each part is skipped where
 its tool is missing — run them in the image (tests#container)."""
 
 import functools
 import http.server
+import json
 import os
 import shutil
 import socket
@@ -236,6 +238,38 @@ class Links(Base):
         self.assertEqual(state["state"], "failed")
         self.assertIn("not supported", state["reason"])
         self.assertEqual([f for f in os.listdir(self.lib) if not f.startswith(".")], [])
+
+
+class Saving(unittest.TestCase):
+    def test_saves_at_once_from_many_threads(self):
+        # downloads#fields#jobs: a torrent's alerts, a link's yt-dlp and a
+        # page's request save at once, and none loses the file under another
+        tmp = tempfile.mkdtemp(prefix="mirutube-saving-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        library = Library([os.path.join(tmp, "library")], probe=lambda path: {"duration": 2.0})
+        dl = Downloads(os.path.join(tmp, "data"), library, lambda: {}, lambda: None)
+        self.addCleanup(dl.close)
+        failures = []
+
+        def save(n):
+            for i in range(200):
+                with dl._lock:
+                    dl.jobs["job-%d" % n] = {"id": "job-%d" % n, "created": n, "saved": i}
+                try:
+                    dl._save()
+                except Exception as e:  # noqa: BLE001 — what the test is about
+                    failures.append(e)
+
+        threads = [threading.Thread(target=save, args=(n,)) for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(failures[:3], [])
+        with open(os.path.join(tmp, "data", "downloads.json"), encoding="utf-8") as f:
+            kept = {j["id"]: j["saved"] for j in json.load(f)}
+        # the last save took every job as it ended
+        self.assertEqual(kept, {"job-%d" % n: 199 for n in range(8)})
 
 
 class Names(unittest.TestCase):

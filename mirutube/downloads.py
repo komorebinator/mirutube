@@ -144,14 +144,19 @@ class Downloads:
                 self._run_link(job)
 
     def _save(self):
+        """fields#jobs written whole, one save at a time: each takes the jobs
+        as they are when its turn comes, so the last written is the latest,
+        and none renames the file another is writing. Under the jobs' own
+        lock, which some callers hold already: a lock of its own would let
+        one of them and a save wait for each other."""
         with self._lock:
             jobs = sorted(self.jobs.values(), key=lambda j: j["created"])
             data = json.dumps(jobs, ensure_ascii=False, indent=1)
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        tmp = self.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(data)
-        os.replace(tmp, self.path)
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(data)
+            os.replace(tmp, self.path)
 
     def _changed(self, save=False):
         with self._lock:
