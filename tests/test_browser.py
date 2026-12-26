@@ -207,15 +207,39 @@ class Page(unittest.TestCase):
                   % at_least, message="the video did not play after play was pressed")
 
     def move(self, page, name):
-        """Chooses the device `name` in the devices list on `page`."""
-        page.click("#devices-button")
-        page.wait("""(() => {
-            const b = [...document.querySelectorAll('#devices-list .device-choose')]
-              .find((x) => x.querySelector('.device-name').textContent === %s && !x.disabled);
-            if (b) b.id = 'pick-device';
-            return !!b; })()""" % json.dumps(name), message="%s is not in the devices list, or not choosable" % name)
-        page.click("#pick-device")
-        page.eval("document.getElementById('pick-device') && document.getElementById('pick-device').removeAttribute('id')")
+        """Chooses the device `name` in the devices list on `page`. The list
+        is built anew whenever a device's video or pause changes, so a button
+        found in one look may be gone by the next: the button is found and
+        its place read in one look, pressed there, and pressed again until
+        the list — which stays while its buttons are replaced — has seen the
+        press land on that device's button."""
+        page.eval("""(() => {
+            const list = document.getElementById('devices-list');
+            if (!list.dataset.watched) {
+              list.dataset.watched = '1';
+              list.addEventListener('click', (e) => {
+                const b = e.target.closest('.device-choose');
+                window.__picked = b ? b.querySelector('.device-name').textContent : null;
+              }, true);
+            }
+            window.__picked = null; })()""")
+        deadline = time.monotonic() + 20
+        while True:
+            if page.eval("document.getElementById('devices-list').hidden"):
+                page.click("#devices-button")
+            box = page.eval("""(() => {
+                const b = [...document.querySelectorAll('#devices-list .device-choose')]
+                  .find((x) => x.querySelector('.device-name').textContent === %s && !x.disabled);
+                if (!b) return null;
+                const r = b.getBoundingClientRect();
+                return [r.x + r.width / 2, r.y + r.height / 2]; })()""" % json.dumps(name))
+            if box:
+                page.click_at(*box)
+                if page.eval("window.__picked") == name:
+                    return
+            if time.monotonic() > deadline:
+                raise AssertionError("%s is not in the devices list, or not choosable" % name)
+            time.sleep(0.2)
 
     def player(self, page, prop):
         return page.eval("document.getElementById('player').%s" % prop)

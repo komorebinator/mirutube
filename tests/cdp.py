@@ -218,7 +218,10 @@ class Page:
     def click(self, selector):
         """A click as a user's: it counts as a touch of the page, which lets it
         start sound and go full screen."""
-        x, y = self.center(selector)
+        self.click_at(*self.center(selector))
+
+    def click_at(self, x, y):
+        """A user's click on whatever is at (x, y) on the page."""
         self.mouse(x, y)
         for kind in ("mousePressed", "mouseReleased"):
             self.send("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
