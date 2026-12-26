@@ -222,6 +222,7 @@ class Downloads:
                     "eta": live.get("eta"), "peers": live.get("peers"), "current": live.get("current"),
                     "uploaded": live.get("uploaded"), "placed": sum(1 for f in files if f.get("placed")),
                     "files": len(files), "item": live.get("item"), "missing": job.get("missing", 0),
+                    "resumable": self._resumable(job),
                     # what deleting it frees of what it placed (downloads#delete)
                     "on_disk": sum(f["size"] for f in files if f.get("placed")) - job.get("missing_size", 0),
                 })
@@ -654,6 +655,10 @@ class Downloads:
                 progress = handle.file_progress()
                 pending = [f for f in job["files"] if not (f.get("done") or f.get("skipped"))]
                 coming = [f for f in pending if progress[f["index"]] < f["size"]]
+                if job["state"] == "downloading":  # complete, its move failed: it is moved again (downloads#pause)
+                    for f in pending:
+                        if progress[f["index"]] >= f["size"] and not f.get("moving"):
+                            self._torrent_file_complete(job, handle, f["index"])
                 live["current"] = coming[0]["path"].rsplit("/", 1)[-1] if coming else None
                 complete = not pending
             else:
@@ -780,8 +785,8 @@ class Downloads:
             if job["state"] in ("paused", "deleted"):
                 return
             placed = [f for f in job["files"] if f.get("placed")]
-            if proc.returncode != 0 and not placed:
-                return self._fail(job, "this link is not supported: %s" % _ytdlp_error("".join(errors)))
+            if proc.returncode != 0 and not placed:  # it was read, so the link is fine (downloads#link)
+                return self._fail(job, _ytdlp_error("".join(errors)))
             job["state"] = "done"
             shutil.rmtree(incoming, ignore_errors=True)
             self._changed(save=True)
@@ -880,21 +885,43 @@ class Downloads:
         _end(proc)
         self._changed(save=True)
 
+    @staticmethod
+    def _resumable(job):
+        """downloads#pause: a paused torrent or link, or one that failed with
+        files still to come — not one whose files were all in place, as a
+        torrent whose seeded file went from disk."""
+        if job["kind"] == "upload":
+            return False
+        if job["state"] == "paused":
+            return True
+        return job["state"] == "failed" and \
+            (not job["files"] or not all(f.get("done") or f.get("skipped") for f in job["files"]))
+
     def resume(self, job_id):
-        """downloads#pause: a paused torrent or link goes on — yt-dlp run
-        again with the same link, going on from the parts of files it left."""
+        """downloads#pause: a paused or failed torrent or link goes on — a
+        torrent's error cleared, or the torrent added again from its resume
+        data, yt-dlp run again with the same link, going on from the parts of
+        files it left."""
         with self._lock:
             job = self._get(job_id)
-            if job["state"] != "paused":
-                raise NotSupported("it is not paused")
+            if not self._resumable(job):
+                raise NotSupported("only a paused download, or one that failed before all its files came, is resumed")
             job["state"] = "downloading" if job["kind"] == "torrent" else "queued"
+            job["reason"] = None
             job.pop("last", None)
+            for f in job["files"]:  # a move that failed is made again, one that was made is counted
+                moving = f.pop("moving", None)
+                if moving and not f.get("done") and os.path.exists(moving):
+                    f["placed"], f["done"] = moving, True
             handle = self.live.setdefault(job_id, {}).get("handle")
         if job["kind"] == "torrent":
-            if handle is not None and handle.is_valid():
-                handle.resume()
-            else:
-                self._resume_torrent(job)
+            try:
+                if handle is None or not handle.is_valid():
+                    self._resume_torrent(job)
+                    handle = self.live[job_id]["handle"]
+                _go_on(handle)
+            except Exception as e:  # noqa: BLE001 — whatever libtorrent raises, the job says it
+                return self._fail(job, "it could not be resumed: %s" % e)
         else:
             self._run_link(job)
         self._changed(save=True)
@@ -979,6 +1006,15 @@ def _pause_handle(handle):
     else:
         handle.auto_managed(False)
     handle.pause()
+
+
+def _go_on(handle):
+    """Lets a paused or failed torrent go on: its error cleared, so libtorrent
+    writes again, and it resumed."""
+    clear = getattr(handle, "clear_error", None)
+    if clear is not None:
+        clear()
+    handle.resume()
 
 
 def _prune(folder):

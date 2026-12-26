@@ -2,10 +2,14 @@
 comes in its order and each episode enters the library as it completes, goes
 on seeding from there, and stops seeding with its files kept when seeding is
 turned off; a torrent paused gets nothing more until resumed and stays paused
-across a restart, and so does a link; a torrent deleted, unfinished or seeding, takes back what it
-brought, its .torrent and resume data included; a plain link to a video is
-fetched by yt-dlp into the library (behaviour#uploads); saves made from many
-threads at once all succeed, the latest jobs kept.
+across a restart, and so does a link; a torrent that failed writing its files
+gets the rest once the cause is gone and it is resumed, after a restart too,
+and so does a link whose yt-dlp ended halfway, while a torrent that failed
+with its files in place is not resumed; a torrent deleted, unfinished or
+seeding, takes back what it brought, its .torrent and resume data included; a
+plain link to a video is fetched by yt-dlp into the library
+(behaviour#uploads); saves made from many threads at once all succeed, the
+latest jobs kept.
 
 Needs libtorrent and yt-dlp, which the image has; each part is skipped where
 its tool is missing — run them in the image (tests#container)."""
@@ -171,6 +175,53 @@ class Torrents(Base):
         wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
         self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 03.mp4")))
 
+    def test_failed_goes_on_when_resumed(self):
+        # behaviour#uploads#scenarios#disk-full, resumed in the same session:
+        # the torrent's error is cleared
+        self.fail_and_resume(restart=False)
+
+    def test_failed_goes_on_when_resumed_after_a_restart(self):
+        # behaviour#uploads#scenarios#disk-full, after a restart: the torrent
+        # is added again from its resume data
+        self.fail_and_resume(restart=True)
+
+    def fail_and_resume(self, restart):
+        # a file where the torrent's folder goes makes its writes fail, as a
+        # full disk does
+        data, port = self.make_torrent()
+        job = self.dl.start_torrent("library", data=data)
+        blocker = os.path.join(self.lib, ".mirutube-incoming", job["id"], "Show")
+        with open(blocker, "w") as f:
+            f.write("in the way")
+        self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "failed")
+        time.sleep(2)  # every write the error stopped has said so, as long before anyone frees space
+        shown = next(j for j in self.dl.snapshot() if j["id"] == job["id"])
+        self.assertTrue(shown["resumable"])
+        self.assertTrue(shown["reason"])
+        if restart:  # a failed one stays failed across a restart, until it is resumed
+            self.dl.close()
+            self.dl = self.start()
+            self.assertEqual(self.dl.job(job["id"])["state"], "failed")
+        os.remove(blocker)  # the cause is gone, as space freed is
+        self.dl.resume(job["id"])
+        self.assertEqual(self.dl.job(job["id"])["state"], "downloading")
+        self.assertIsNone(self.dl.job(job["id"])["reason"])
+        self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
+        self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 03.mp4")))
+
+    def test_failed_with_its_files_in_place_is_not_resumed(self):
+        # downloads#pause: a seeded file gone from disk is not downloaded again
+        data, port = self.make_torrent()
+        job = self.dl.start_torrent("library", data=data)
+        self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
+        self.dl._fail(self.dl.job(job["id"]), "a seeded file is gone")
+        self.assertFalse(next(j for j in self.dl.snapshot() if j["id"] == job["id"])["resumable"])
+        with self.assertRaises(downloads.NotSupported):
+            self.dl.resume(job["id"])
+
     def test_not_a_torrent(self):
         with self.assertRaises(downloads.NotSupported):
             self.dl.start_torrent("library", data=b"not a torrent")
@@ -192,9 +243,9 @@ class Links(Base):
         placed = [f for f in os.listdir(self.lib) if f.endswith(".mp4")]
         self.assertEqual(len(placed), 1, os.listdir(self.lib))
 
-    def test_a_link_paused_holds_across_a_restart(self):
-        # behaviour#uploads#scenarios#pause: a server that sends slowly, so
-        # the link is still coming when pause is pressed
+    def slow_link(self):
+        """A link to a video on a server that sends it slowly, so it is still
+        coming when the test acts on it."""
         served = os.path.join(self.tmp, "served")
         make_videos(served, ["slow.mp4"], seconds=20)
 
@@ -213,7 +264,11 @@ class Links(Base):
         httpd = Quiet(("127.0.0.1", 0), functools.partial(Slow, directory=served))
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         self.addCleanup(httpd.shutdown)
-        job = self.dl.start_link("library", "http://127.0.0.1:%d/slow.mp4" % httpd.server_address[1])
+        return "http://127.0.0.1:%d/slow.mp4" % httpd.server_address[1]
+
+    def test_a_link_paused_holds_across_a_restart(self):
+        # behaviour#uploads#scenarios#pause
+        job = self.dl.start_link("library", self.slow_link())
         wait(self, lambda: self.dl.live.get(job["id"], {}).get("proc") is not None, 60)
         self.dl.pause(job["id"])
         self.assertEqual(self.dl.job(job["id"])["state"], "paused")
@@ -225,6 +280,21 @@ class Links(Base):
         time.sleep(1)  # a paused link is not started again with the server
         self.assertEqual(self.dl.job(job["id"])["state"], "paused")
         self.assertNotIn("proc", self.dl.live.get(job["id"], {}))
+        self.dl.resume(job["id"])
+        wait(self, lambda: self.dl.job(job["id"])["state"] in ("done", "failed"), 120)
+        self.assertEqual(self.dl.job(job["id"])["state"], "done", self.dl.job(job["id"]).get("reason"))
+        self.assertEqual(len([f for f in os.listdir(self.lib) if f.endswith(".mp4")]), 1, os.listdir(self.lib))
+
+    def test_a_link_failed_goes_on_when_resumed(self):
+        # downloads#pause: yt-dlp ended halfway, as a full disk ends it — the
+        # link was read, so it is not called unsupported, and resume fetches it
+        job = self.dl.start_link("library", self.slow_link())
+        wait(self, lambda: self.dl.live.get(job["id"], {}).get("proc") is not None, 60)
+        time.sleep(1)
+        self.dl.live[job["id"]]["proc"].kill()
+        wait(self, lambda: self.dl.job(job["id"])["state"] == "failed", 10)
+        self.assertNotIn("not supported", self.dl.job(job["id"])["reason"])
+        self.assertTrue(next(j for j in self.dl.snapshot() if j["id"] == job["id"])["resumable"])
         self.dl.resume(job["id"])
         wait(self, lambda: self.dl.job(job["id"])["state"] in ("done", "failed"), 120)
         self.assertEqual(self.dl.job(job["id"])["state"], "done", self.dl.job(job["id"]).get("reason"))

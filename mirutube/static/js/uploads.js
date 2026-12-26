@@ -166,13 +166,14 @@ function jobItem(job) {
     job.state === "seeding" && job.uploaded ? t("{} seeded", formatSize(job.uploaded)) : "",
     job.device ? t("from {}", job.device) : "",
   ].filter(Boolean).join(" · ");
-  // pause and resume for a torrent or a link on its way (downloads#pause);
-  // the bin on every one (downloads#delete)
+  // pause for a torrent or a link on its way, resume for one paused or failed
+  // with files still to come (downloads#pause); the bin on every one
+  // (downloads#delete)
   const buttons = [];
   if (job.kind !== "upload" && ["queued", "downloading"].includes(job.state)) {
     buttons.push(iconButton("pause", t("Pause"), () => act("pause", job)));
   }
-  if (job.state === "paused") buttons.push(iconButton("resume", t("Resume"), () => act("resume", job)));
+  if (job.resumable) buttons.push(iconButton("resume", t("Resume"), () => act("resume", job)));
   buttons.push(iconButton("delete", t("Delete"), () => remove(job)));
   // files it placed that are no longer where it put them
   const gone = job.placed > 0 && job.missing >= job.placed;
