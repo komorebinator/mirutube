@@ -4,12 +4,13 @@ on seeding from there, and stops seeding with its files kept when seeding is
 turned off; a torrent paused gets nothing more until resumed and stays paused
 across a restart, and so does a link; a torrent that failed writing its files
 gets the rest once the cause is gone and it is resumed, after a restart too,
-and so does a link whose yt-dlp ended halfway, while a torrent that failed
-with its files in place is not resumed; a torrent deleted, unfinished or
-seeding, takes back what it brought, its .torrent and resume data included; a
-plain link to a video is fetched by yt-dlp into the library
-(behaviour#uploads); saves made from many threads at once all succeed, the
-latest jobs kept.
+out of the upload mode a full disk leaves it in and with what it had checked
+again, as is one added again after a restart in upload mode, and so does a
+link whose yt-dlp ended halfway, while a torrent that failed with its files in
+place is not resumed; a torrent deleted, unfinished or seeding, takes back
+what it brought, its .torrent and resume data included; a plain link to a
+video is fetched by yt-dlp into the library (behaviour#uploads); saves made
+from many threads at once all succeed, the latest jobs kept.
 
 Needs libtorrent and yt-dlp, which the image has; each part is skipped where
 its tool is missing — run them in the image (tests#container)."""
@@ -54,6 +55,33 @@ def paused(handle):
     return bool(status.flags & flags.paused) if flags is not None else status.paused
 
 
+def upload_mode(handle):
+    """Whether libtorrent holds a torrent in upload mode, across its versions."""
+    flags = getattr(lt, "torrent_flags", None)
+    status = handle.status()
+    return bool(status.flags & flags.upload_mode) if flags is not None else status.upload_mode
+
+
+def put_in_upload_mode(handle):
+    """What libtorrent does to a torrent that meets a full disk."""
+    flags = getattr(lt, "torrent_flags", None)
+    if flags is not None:
+        handle.set_flags(flags.upload_mode)
+    else:
+        handle.set_upload_mode(True)
+
+
+def seeding_from(test, handle, port):
+    """Waits for a torrent to download from the seeder at `port` and seed,
+    telling it of the seeder again on every look: the check of a torrent
+    resumed after a failure starts in its own time and drops its peers, and so
+    does one told of while it checks."""
+    def seeding():
+        handle.connect_peer(("127.0.0.1", port))
+        return test.dl.job(test.job_id)["state"] == "seeding"
+    wait(test, seeding)
+
+
 def wait(test, what, timeout=60):
     deadline = time.monotonic() + timeout
     while not what():
@@ -74,8 +102,10 @@ class Base(unittest.TestCase):
 
     def start(self):
         """Downloads on the test's data folder — again, for a restart."""
+        # the seeder is tried again a second after a drop, not libtorrent's minute
         dl = Downloads(os.path.join(self.tmp, "data"), self.library, lambda: dict(self.seed), lambda: None,
-                       torrent_settings=dict(NO_NETWORK, listen_interfaces="127.0.0.1:%d" % free_port()))
+                       torrent_settings=dict(NO_NETWORK, listen_interfaces="127.0.0.1:%d" % free_port(),
+                                             min_reconnect_time=1))
         self.addCleanup(dl.close)
         return dl
 
@@ -156,6 +186,7 @@ class Torrents(Base):
 
     def test_pause_holds_across_a_restart(self):
         # behaviour#uploads#scenarios#pause, for a torrent
+        rechecks = self.rechecks()
         data, port = self.make_torrent()
         job = self.dl.start_torrent("library", data=data)
         self.dl.pause(job["id"])
@@ -171,6 +202,7 @@ class Torrents(Base):
         self.assertTrue(paused(handle))
         self.dl.resume(job["id"])
         self.assertEqual(self.dl.job(job["id"])["state"], "downloading")
+        self.assertEqual(rechecks, [])  # a pause leaves nothing to check again
         handle.connect_peer(("127.0.0.1", port))
         wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
         self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 03.mp4")))
@@ -185,9 +217,18 @@ class Torrents(Base):
         # is added again from its resume data
         self.fail_and_resume(restart=True)
 
+    def rechecks(self):
+        """How many times what a torrent downloaded is checked again."""
+        calls = []
+        real = downloads._recheck
+        downloads._recheck = lambda handle: (calls.append(handle), real(handle))
+        self.addCleanup(setattr, downloads, "_recheck", real)
+        return calls
+
     def fail_and_resume(self, restart):
         # a file where the torrent's folder goes makes its writes fail, as a
         # full disk does
+        rechecks = self.rechecks()
         data, port = self.make_torrent()
         job = self.dl.start_torrent("library", data=data)
         blocker = os.path.join(self.lib, ".mirutube-incoming", job["id"], "Show")
@@ -196,6 +237,7 @@ class Torrents(Base):
         self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
         wait(self, lambda: self.dl.job(job["id"])["state"] == "failed")
         time.sleep(2)  # every write the error stopped has said so, as long before anyone frees space
+        put_in_upload_mode(self.dl.live[job["id"]]["handle"])  # as a full disk leaves it
         shown = next(j for j in self.dl.snapshot() if j["id"] == job["id"])
         self.assertTrue(shown["resumable"])
         self.assertTrue(shown["reason"])
@@ -207,9 +249,26 @@ class Torrents(Base):
         self.dl.resume(job["id"])
         self.assertEqual(self.dl.job(job["id"])["state"], "downloading")
         self.assertIsNone(self.dl.job(job["id"])["reason"])
-        self.dl.live[job["id"]]["handle"].connect_peer(("127.0.0.1", port))
-        wait(self, lambda: self.dl.job(job["id"])["state"] == "seeding")
+        self.assertFalse(upload_mode(self.dl.live[job["id"]]["handle"]))
+        self.assertEqual(len(rechecks), 1)  # what it had is checked again, once
+        self.job_id = job["id"]
+        seeding_from(self, self.dl.live[job["id"]]["handle"], port)
         self.assertTrue(os.path.isfile(os.path.join(self.lib, "Show", "Show - 03.mp4")))
+
+    def test_upload_mode_is_left_after_a_restart(self):
+        # downloads#pause: a torrent downloading again, its resume data saved
+        # in upload mode from a full disk, asks for pieces after a restart
+        rechecks = self.rechecks()
+        data, port = self.make_torrent()
+        job = self.dl.start_torrent("library", data=data)
+        put_in_upload_mode(self.dl.live[job["id"]]["handle"])
+        self.dl.close()
+        self.dl = self.start()
+        handle = self.dl.live[job["id"]]["handle"]
+        self.assertFalse(upload_mode(handle))
+        self.assertEqual(len(rechecks), 1)  # the trace of a full disk: what it had is checked again
+        self.job_id = job["id"]
+        seeding_from(self, handle, port)
 
     def test_failed_with_its_files_in_place_is_not_resumed(self):
         # downloads#pause: a seeded file gone from disk is not downloaded again

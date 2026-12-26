@@ -510,7 +510,11 @@ class Downloads:
         self._changed(save=True)
         return job
 
-    def _add_torrent(self, job, resume=None):
+    def _add_torrent(self, job, resume=None, recheck=False):
+        """Adds a job's torrent to the session, from its resume data when
+        there is any. Checked again against its hashes when asked, or when the
+        resume data holds upload mode, the trace of a full disk
+        (downloads#pause)."""
         session = self._session()
         incoming = self._incoming(job)
         os.makedirs(incoming, exist_ok=True)
@@ -523,20 +527,26 @@ class Downloads:
                 params = lt.add_torrent_params()
                 params.ti = lt.torrent_info(lt.bdecode(f.read()))
         params.save_path = incoming
+        flags = getattr(lt, "torrent_flags", None)
+        if flags is not None and params.flags & flags.upload_mode:
+            recheck = True
         handle = session.add_torrent(params)
+        _leave_upload_mode(handle)  # kept in the resume data from a full disk (downloads#pause)
+        if recheck:
+            _recheck(handle)
         with self._lock:
             self.live.setdefault(job["id"], {})["handle"] = handle
             self._handles[_key(handle)] = job["id"]
         if handle.status().has_metadata:
             self._metadata(job, handle)
 
-    def _resume_torrent(self, job):
+    def _resume_torrent(self, job, recheck=False):
         path = os.path.join(self.resume_dir, job["id"] + ".resume")
         resume = None
         if os.path.exists(path):
             with open(path, "rb") as f:
                 resume = f.read()
-        self._add_torrent(job, resume)
+        self._add_torrent(job, resume, recheck)
 
     def _metadata(self, job, handle):
         """The torrent's files are known: where each goes, and in what order
@@ -906,6 +916,7 @@ class Downloads:
             job = self._get(job_id)
             if not self._resumable(job):
                 raise NotSupported("only a paused download, or one that failed before all its files came, is resumed")
+            failed = job["state"] == "failed"  # what it downloaded is checked again (downloads#pause)
             job["state"] = "downloading" if job["kind"] == "torrent" else "queued"
             job["reason"] = None
             job.pop("last", None)
@@ -917,9 +928,12 @@ class Downloads:
         if job["kind"] == "torrent":
             try:
                 if handle is None or not handle.is_valid():
-                    self._resume_torrent(job)
-                    handle = self.live[job_id]["handle"]
-                _go_on(handle)
+                    self._resume_torrent(job, recheck=failed)
+                    _go_on(self.live[job_id]["handle"])
+                else:
+                    _go_on(handle)
+                    if failed:
+                        _recheck(handle)
             except Exception as e:  # noqa: BLE001 — whatever libtorrent raises, the job says it
                 return self._fail(job, "it could not be resumed: %s" % e)
         else:
@@ -1009,12 +1023,30 @@ def _pause_handle(handle):
 
 
 def _go_on(handle):
-    """Lets a paused or failed torrent go on: its error cleared, so libtorrent
-    writes again, and it resumed."""
+    """Lets a paused or failed torrent go on: its error cleared and out of
+    upload mode, so libtorrent asks for pieces and writes again, and it
+    resumed."""
     clear = getattr(handle, "clear_error", None)
     if clear is not None:
         clear()
+    _leave_upload_mode(handle)
     handle.resume()
+
+
+def _recheck(handle):
+    """Checks what a torrent has downloaded against its hashes again: a piece
+    found broken is downloaded again (downloads#pause)."""
+    handle.force_recheck()
+
+
+def _leave_upload_mode(handle):
+    """Takes a torrent out of upload mode — where libtorrent puts one that met
+    a full disk: it asks for no pieces, and every seed drops it."""
+    flags = getattr(lt, "torrent_flags", None)
+    if flags is not None:
+        handle.unset_flags(flags.upload_mode)
+    else:
+        handle.set_upload_mode(False)
 
 
 def _prune(folder):

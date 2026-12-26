@@ -77,7 +77,7 @@ Routes:
                                       a .torrent file -> {job}
   POST /api/downloads/link            {folder?, link, device?} -> {job}: a site, a .torrent or a magnet
   POST /api/downloads/pause           {job}: a torrent or a link on its way
-  POST /api/downloads/resume          {job}: a paused one
+  POST /api/downloads/resume          {job}: a paused one, or one failed with files still to come
   POST /api/downloads/delete          {job}: any one, with everything it wrote
   GET  /api/address                   {address, secure, host, port}
   GET  /api/address.svg               its QR code as SVG
