@@ -76,14 +76,15 @@ SLOW_DEVICE = """(() => {
   };
 })();"""
 
-# what the page is told of an image built three commits past 1.3.0
-LATER_IMAGE = """(() => {
+# what the page is told of an `experimental` image of the coming 1.3.1,
+# built from 1a2b3c4 (behaviour#which-version#scenarios#experimental)
+COMING_IMAGE = """(() => {
   const fetch = window.fetch;
   window.fetch = async (url, options) => {
     const res = await fetch(url, options);
     if (!String(url).endsWith("/api/settings")) return res;
     const data = await res.json();
-    data.version = { version: "1.3.0", commits: 3, revision: "07a83e6" };
+    data.version = { version: "1.3.1", revision: "1a2b3c4" };
     return new Response(JSON.stringify(data), { status: res.status, headers: res.headers });
   };
 })();"""
@@ -788,17 +789,15 @@ class Page(unittest.TestCase):
         # behaviour#which-version#scenarios#released and #experimental
         laptop = self.device("Laptop version")
         said = laptop.eval("fetch('/api/settings').then((r) => r.json()).then((s) => s.version)")
-        expected = "MiruTube " + said["version"]
-        if said["commits"]:
-            expected += " and %d change%s after it · %s" % (said["commits"], "" if said["commits"] == 1 else "s",
-                                                            said["revision"])
+        expected = "MiruTube " + said["version"] + (" · " + said["revision"] if said["revision"] else "")
         laptop.click("#settings-button")
         laptop.wait("document.getElementById('version').textContent === %s" % json.dumps(expected),
                     message="settings do not say %s" % expected)
-        later = self.device("Phone version", languages="ru-RU,ru", script=LATER_IMAGE)
-        later.click("#settings-button")
-        later.wait("document.getElementById('version').textContent === 'MiruTube 1.3.0 и 3 изменения после неё · 07a83e6'",
-                   message="settings in Russian do not say how far past its version the image is")
+        # a page in Russian says the same: a version and a commit need no words
+        coming = self.device("Phone version", languages="ru-RU,ru", script=COMING_IMAGE)
+        coming.click("#settings-button")
+        coming.wait("document.getElementById('version').textContent === 'MiruTube 1.3.1 · 1a2b3c4'",
+                    message="settings in Russian do not say the coming version and its commit")
 
     def test_search_while_watching(self):
         # behaviour#uninterrupted#scenarios#search-while-watching

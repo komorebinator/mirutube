@@ -27,9 +27,6 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          # the whole history: the version's commits are counted from it
-          fetch-depth: 0
       - name: Build
         run: podman build $(python3 -m mirutube.version) -t "$IMAGE:experimental" .
       - name: Push

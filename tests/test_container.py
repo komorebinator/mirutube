@@ -1,8 +1,8 @@
 """Runs image as service does — the one tests/image.py picks: named by
 MIRUTUBE_TEST_IMAGE and checked to be main's, else built from the working
 tree — against a test library outside the user's home: the page and a video
-are served, the image says the version, the commits after it and the commit
-of the source it was built from, in its labels and in settings, a folder
+are served, the image says the version and the commit of the source it was
+built from, in its labels and in settings, a folder
 added in settings by its path on the computer is scanned, what the server
 keeps is written to the mounted data folder and owned by the user, ffmpeg
 in the image has the VAAPI encoders and NVENC, a piece of a video is

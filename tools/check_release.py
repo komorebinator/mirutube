@@ -5,10 +5,12 @@
 
 run at the repository's root with the tag checked out, the image config being
 what `skopeo inspect --config` gives for the `experimental` image. The image
-is promoted only if it says exactly the release's version — what MiruTube's
-settings show, from its environment, is the tag with no commits after it —
-and is that version's: built from the commit that set it, with nothing it is
-built from changed between that commit and the tag. Prints each reason it
+is promoted only if it says exactly the release's version — its label, and
+what MiruTube's settings show from its environment, are the tag — and is that
+version's: built from a commit of the tag's history whose `version` is the
+tag, with nothing it is built from changed between that commit and the tag.
+`main`'s `version` is that of the next release (decisions#version-in-image),
+so any `experimental` built since it was raised is such an image. Prints each reason it
 refuses, as GitHub Actions errors, and exits 1; exits 0 when there is none.
 
 Kept out of what the image is built from, so a change here builds no image.
@@ -52,10 +54,9 @@ def refusals(root, tag, config):
         return ["the image has no %s label of a commit: it was not built by image_build" % REVISION_LABEL]
     reasons = []
     # what MiruTube's settings will show (version#current)
-    shown = (env.get(version.ENVIRONMENT["version"], ""), env.get(version.ENVIRONMENT["commits"], ""))
-    if shown != (tag, "0"):
-        reasons.append("the image says version %r with %r commits after it, not %s with none"
-                       % (shown[0], shown[1], tag))
+    shown = env.get(version.ENVIRONMENT["version"], "")
+    if shown != tag:
+        reasons.append("the image says version %r, not %s" % (shown, tag))
     if labels.get(VERSION_LABEL, "") != tag:
         reasons.append("the image is labelled version %r, not %s" % (labels.get(VERSION_LABEL, ""), tag))
     if env.get(version.ENVIRONMENT["revision"], "") != revision:
@@ -65,11 +66,10 @@ def refusals(root, tag, config):
         return reasons + ["the image was built from %s, which this repository does not have" % revision]
     if _git(root, "merge-base", "--is-ancestor", revision, tag).returncode != 0:
         return reasons + ["the image was built from %s, which %s does not contain" % (revision, tag)]
-    # the commit itself set the version, as the source counts it
-    source = version.of_source(root, revision)
-    if (source["version"], source["commits"]) != (tag, 0):
-        reasons.append("%s is not the commit that set version %s: it holds %s with %s commits after it"
-                       % (revision[:12], tag, source["version"], source["commits"]))
+    # the commit held the version, as the source reads it
+    held = version.of_source(root, revision)["version"]
+    if held != tag:
+        reasons.append("%s holds version %s, not %s" % (revision[:12], held, tag))
     changed = _git(root, "diff", "--name-only", revision, tag, "--", *BUILD_PATHS).stdout.split()
     if changed:
         reasons.append("what the image is built from changed between %s and %s: %s"
@@ -89,7 +89,7 @@ def main(argv):
         print("::error::" + reason)
     if not reasons:
         labels, _ = said(config)
-        print("the image says %s and was built from %s, the commit that set it" % (tag, labels[REVISION_LABEL]))
+        print("the image says %s and was built from %s, which holds it" % (tag, labels[REVISION_LABEL]))
     return 1 if reasons else 0
 
 

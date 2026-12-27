@@ -60,7 +60,7 @@ Routes:
                                        subtitle|null, volume?, speed?} -> {ok}
   GET  /api/settings                  {local, library_folders: [{name, folder, free, size}...],
                                        excluded: [...], shared: {subtitle_size, seed_torrents, language},
-                                       version: {version, commits, revision}}
+                                       version: {version, revision}}
   POST /api/settings/shared           {<setting>: value, ...} -> shared settings; from any device
   POST /api/settings/library-folders  {action: add|remove, folder} -> settings;
                                       from the computer MiruTube runs on alone

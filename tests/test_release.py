@@ -15,11 +15,11 @@ from tools import check_release
 TAG = "1.3.1"
 
 
-def config(revision, version=TAG, commits="0", label=None, env_revision=None):
+def config(revision, version=TAG, label=None, env_revision=None):
     """An image's configuration as `skopeo inspect --config` gives it."""
     labels = {check_release.REVISION_LABEL: revision,
               check_release.VERSION_LABEL: version if label is None else label}
-    env = ["PATH=/usr/bin", "MIRUTUBE_VERSION=" + version, "MIRUTUBE_COMMITS=" + commits,
+    env = ["PATH=/usr/bin", "MIRUTUBE_VERSION=" + version,
            "MIRUTUBE_REVISION=" + (revision if env_revision is None else env_revision)]
     return {"architecture": "amd64", "config": {"Env": env, "Labels": labels}}
 
@@ -59,15 +59,20 @@ class CheckRelease(unittest.TestCase):
         later = self.commit({"README.md": "more words"})
         self.assertEqual(self.refusals(config(self.version), later), [])
 
-    def test_an_image_built_after_the_version(self):
-        # what the image would say: `1.3.1 and 1 change after it`
+    def test_an_image_built_after_the_version_was_raised(self):
+        # main's version is the next release's: every experimental built
+        # since it was raised says it, and the one used is the one released
         later = self.commit({"mirutube/server.py": "b"})
-        reasons = self.refusals(config(later, commits="1"), later)
-        self.assertTrue(any("1' commits after it" in r for r in reasons), reasons)
-        self.assertTrue(any("not the commit that set version" in r for r in reasons), reasons)
+        self.assertEqual(self.refusals(config(later), later), [])
+
+    def test_an_image_built_while_main_held_another_version(self):
+        # built before the version was raised, saying the one it is tagged as
+        before = self.git("rev-parse", self.version + "~1")
+        reasons = self.refusals(config(before), self.version)
+        self.assertTrue(any("holds version 1.3.0, not %s" % TAG in r for r in reasons), reasons)
 
     def test_an_image_of_another_version(self):
-        reasons = self.refusals(config(self.version, version="1.3.0", commits="1"), self.version)
+        reasons = self.refusals(config(self.version, version="1.3.0"), self.version)
         self.assertTrue(any("says version '1.3.0'" in r for r in reasons), reasons)
         self.assertTrue(any("labelled version '1.3.0'" in r for r in reasons), reasons)
 
@@ -102,7 +107,7 @@ class CheckRelease(unittest.TestCase):
         self.git("tag", "-f", TAG, self.version)
         path = os.path.join(self.tree, "..", os.path.basename(self.tree) + ".json")
         self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
-        for image, code in ((config(self.version), 0), (config(self.version, commits="2"), 1)):
+        for image, code in ((config(self.version), 0), (config(self.version, version="1.3.0"), 1)):
             with open(path, "w") as f:
                 json.dump(image, f)
             done = subprocess.run(["python3", os.path.join(check_release.ROOT, "tools", "check_release.py"), TAG, path],

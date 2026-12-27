@@ -1,10 +1,10 @@
 """Which MiruTube this is (version, decisions#version-in-image): the project's
-`version`, how many commits came after the one that set it, and the commit.
+`version` — that of the next release while it is being made — and the commit.
 
 image_build passes them to the image, which keeps them in its environment;
 MiruTube run from its source reads them from `spec/MiruTube.yaml` and git.
 Run as `python3 -m mirutube.version` it prints them as the build arguments
-image_build and tests#container build the image with, so the two count alike.
+image_build and tests#container build the image with, so the two say alike.
 """
 
 import os
@@ -15,8 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT = os.path.join("spec", "MiruTube.yaml")
 VERSION_LINE = re.compile(r"^version:\s*['\"]?([^'\"\s#]+)", re.M)
 # what the image's environment carries, set from the build arguments
-ENVIRONMENT = {"version": "MIRUTUBE_VERSION", "commits": "MIRUTUBE_COMMITS",
-               "revision": "MIRUTUBE_REVISION"}
+ENVIRONMENT = {"version": "MIRUTUBE_VERSION", "revision": "MIRUTUBE_REVISION"}
 SHORT = 7
 
 
@@ -29,10 +28,9 @@ def _git(root, *args):
 
 
 def of_source(root=ROOT, commit=None):
-    """version#of_source: `version` from the tree's `spec/MiruTube.yaml`, the
-    commits after the one that last changed that line, and the commit checked
-    out — or all three as they were at `commit` — each None when it cannot be
-    read."""
+    """version#of_source: `version` from the tree's `spec/MiruTube.yaml` and
+    the commit checked out — or both as they were at `commit` — each None
+    when it cannot be read."""
     if commit is None:
         try:
             with open(os.path.join(root, PROJECT), encoding="utf-8") as f:
@@ -42,17 +40,8 @@ def of_source(root=ROOT, commit=None):
     else:
         text = _git(root, "show", "%s:%s" % (commit, PROJECT.replace(os.sep, "/")))
     found = VERSION_LINE.search(text) if text else None
-    version = found.group(1) if found else None
-    at = commit or "HEAD"
-    revision = _git(root, "rev-parse", "--short=%d" % SHORT, at)
-    commits = None
-    if version and revision:
-        # the commit that last added or removed a `version:` line
-        base = _git(root, "log", "-1", "--format=%H", "-G", r"^version:", at, "--", PROJECT)
-        if base:
-            counted = _git(root, "rev-list", "--count", "%s..%s" % (base, at))
-            commits = int(counted) if counted and counted.isdigit() else None
-    return {"version": version, "commits": commits, "revision": revision}
+    return {"version": found.group(1) if found else None,
+            "revision": _git(root, "rev-parse", "--short=%d" % SHORT, commit or "HEAD")}
 
 
 def current(environ=None, root=ROOT):
@@ -62,21 +51,17 @@ def current(environ=None, root=ROOT):
     version = environ.get(ENVIRONMENT["version"], "").strip()
     if not version:
         return of_source(root)
-    commits = environ.get(ENVIRONMENT["commits"], "").strip()
     revision = environ.get(ENVIRONMENT["revision"], "").strip()
     return {"version": version,
-            "commits": int(commits) if commits.isdigit() else None,
             "revision": revision[:SHORT] if revision and revision != "unknown" else None}
 
 
 def build_args(root=ROOT):
-    """The build arguments the image is built with: VERSION, COMMITS and
-    REVISION, the last in full as the revision label wants it."""
+    """The build arguments the image is built with: VERSION and REVISION,
+    the commit in full as the revision label wants it."""
     found = of_source(root)
     revision = _git(root, "rev-parse", "HEAD")
-    return {"VERSION": found["version"] or "",
-            "COMMITS": "" if found["commits"] is None else str(found["commits"]),
-            "REVISION": revision or "unknown"}
+    return {"VERSION": found["version"] or "", "REVISION": revision or "unknown"}
 
 
 if __name__ == "__main__":
